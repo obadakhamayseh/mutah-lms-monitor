@@ -129,13 +129,17 @@ async function apiFetch(url, options = {}) {
   const res = await window.fetch(url, opts);
   if (res && res.status === 401) {
     const urlStr = typeof url === 'string' ? url : (url && url.url) || '';
-    await clearClientSession();
-    if (!urlStr.startsWith('/api/pair')) {
-      try {
-        const d = await res.clone().json();
-        if (d && d.auth_required) showPairing();
-      } catch (err) {
-        console.warn('Failed to parse 401 response:', err);
+    let d = null;
+    try {
+      d = await res.clone().json();
+    } catch (err) {
+      console.warn('Failed to parse 401 response:', err);
+    }
+    const isLmsLoginCredsError = urlStr.startsWith('/api/login') && (!d || !d.auth_required);
+    if (!isLmsLoginCredsError) {
+      await clearClientSession();
+      if (!urlStr.startsWith('/api/pair') && d && d.auth_required) {
+        showPairing();
       }
     }
   }
@@ -186,7 +190,7 @@ async function fetchUserData() {
       const m = data.user_meta;
       if (m.notes && typeof m.notes === 'object') notes = { ...notes, ...m.notes };
       if (Array.isArray(m.personal_reminders)) reminders = m.personal_reminders;
-      if (Array.isArray(m.read_announcements)) m.read_announcements.forEach(id => readSet.add(String(id)));
+      if (Array.isArray(m.read_announcements)) readSet = new Set(m.read_announcements.map(String));
       if (m.absence_limit) limit = Number(m.absence_limit) || 20;
       if (m.course_meta && typeof m.course_meta === 'object') courseMeta = { ...courseMeta, ...m.course_meta };
       if (Array.isArray(m.sync_logs)) syncLogs = m.sync_logs;
@@ -522,6 +526,33 @@ async function setMaxAbsencePct(val) {
     userProfile.max_absence_pct = prev;
     render();
     toast('تعذر حفظ حد خطر الغياب');
+    return false;
+  }
+}
+
+async function saveCourseCredits(courseId, creditHours) {
+  const hrs = parseInt(creditHours, 10);
+  if (!Number.isInteger(hrs) || hrs < 1 || hrs > 12) {
+    toast('عدد الساعات المعتمدة يجب أن يكون بين 1 و 12');
+    return false;
+  }
+  const c = courses.find(x => String(x.id) === String(courseId));
+  const prev = c ? c.credit_hours : 3;
+  if (c) c.credit_hours = hrs;
+  try {
+    const res = await apiFetch('/api/course-credits', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ course_id: Number(courseId), credit_hours: hrs })
+    });
+    const d = await res.json().catch(() => ({}));
+    if (!res.ok || d.success === false) {
+      throw new Error(d.error || 'تعذر حفظ الساعات المعتمدة');
+    }
+    return true;
+  } catch (e) {
+    if (c) c.credit_hours = prev;
+    toast(e.message || 'تعذر حفظ الساعات المعتمدة');
     return false;
   }
 }
@@ -915,7 +946,7 @@ async function syncNow() {
   const stEl = document.getElementById('syncState');
   const topBtn = document.getElementById('btnSyncTop');
   if (stEl) stEl.textContent = 'جارٍ الفحص…';
-  if (topBtn) topBtn.innerHTML = '<span class="spin">↻</span>';
+  if (topBtn) topBtn.classList.add('is-syncing');
   toast('جارٍ فحص كافة المقررات والواجبات في LMS...');
 
   try {
@@ -935,7 +966,7 @@ async function syncNow() {
     toast('حدث خطأ أثناء الاتصال بالخادم');
   } finally {
     isSyncing = false;
-    if (topBtn) topBtn.innerHTML = '↻';
+    if (topBtn) topBtn.classList.remove('is-syncing');
     updateTopBar();
     if (active === 'help') render();
   }

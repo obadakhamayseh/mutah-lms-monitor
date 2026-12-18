@@ -48,6 +48,8 @@ _pg_pool_lock = threading.Lock()
 # Serialization locks for SQLite atomic read-modify-write / check-and-delete flows
 _sqlite_meta_lock = threading.Lock()
 _sqlite_pair_lock = threading.Lock()
+_sqlite_wal_lock = threading.Lock()
+_sqlite_wal_paths: set[str] = set()
 
 
 # ── PostgreSQL URL & PgBouncer policy ────────────────────────────────────
@@ -143,6 +145,8 @@ def close() -> None:
         pool = _pg_pool
         _pg_pool = None
         _pg_pool_url = None
+    with _sqlite_wal_lock:
+        _sqlite_wal_paths.clear()
     if pool is not None:
         try:
             pool.close()
@@ -243,7 +247,12 @@ class DBContext:
             )
             self.conn.row_factory = sqlite3.Row
             self.conn.execute("PRAGMA foreign_keys = ON")
-            self.conn.execute("PRAGMA journal_mode = WAL")
+            db_key = os.path.abspath(str(DATABASE_PATH)) if str(DATABASE_PATH) != ":memory:" else ":memory:"
+            if db_key == ":memory:" or db_key not in _sqlite_wal_paths:
+                self.conn.execute("PRAGMA journal_mode = WAL")
+                if db_key != ":memory:":
+                    with _sqlite_wal_lock:
+                        _sqlite_wal_paths.add(db_key)
             self.conn.execute(f"PRAGMA busy_timeout = {SQLITE_BUSY_TIMEOUT_MS}")
             if self.immediate:
                 self.conn.execute("BEGIN IMMEDIATE")
@@ -367,7 +376,7 @@ def init_db():
                     notify_absence_risk INTEGER DEFAULT 1,
                     max_absence_pct     REAL    DEFAULT 15.0,
                     enable_web_push     INTEGER DEFAULT 1,
-                    check_interval      INTEGER DEFAULT 300,
+                    check_interval      INTEGER DEFAULT 3,
                     created_at          TIMESTAMPTZ DEFAULT NOW(),
                     last_check          TEXT
                 )
@@ -549,7 +558,7 @@ def init_db():
                     notify_absence_risk INTEGER DEFAULT 1,
                     max_absence_pct     REAL    DEFAULT 15.0,
                     enable_web_push     INTEGER DEFAULT 1,
-                    check_interval      INTEGER DEFAULT 300,
+                    check_interval      INTEGER DEFAULT 3,
                     created_at          TEXT    DEFAULT (datetime('now','localtime')),
                     last_check          TEXT
                 )
@@ -727,6 +736,12 @@ def init_db():
         if not db.fetchone("SELECT version FROM schema_migrations WHERE version=?",
                            (interval_migration,)):
             db.execute("UPDATE users SET check_interval=300 WHERE check_interval=10")
+            db.execute("INSERT INTO schema_migrations (version) VALUES (?)",
+                       (interval_migration,))
+        interval_migration = "check_interval_300_to_3_v1"
+        if not db.fetchone("SELECT version FROM schema_migrations WHERE version=?",
+                           (interval_migration,)):
+            db.execute("UPDATE users SET check_interval=3 WHERE check_interval=300")
             db.execute("INSERT INTO schema_migrations (version) VALUES (?)",
                        (interval_migration,))
 
@@ -934,8 +949,13 @@ def _resolve_and_heal_user_password(user: dict, db: DBContext) -> str:
             candidate_v1 = f"enc:v1:{stored_pwd}"
             try:
                 plain_pwd = decrypt_password(candidate_v1)
-            except Exception:
-                plain_pwd = stored_pwd
+            except Exception as exc:
+                logger.error(
+                    "Unable to decrypt legacy lms_password for user %s; leaving stored row untouched: %s",
+                    user.get("telegram_id"),
+                    exc,
+                )
+                return ""
     else:
         plain_pwd = stored_pwd
 
@@ -957,6 +977,22 @@ def get_user(telegram_id):
         if user and "lms_password" in user:
             user["lms_password"] = _resolve_and_heal_user_password(user, db)
         return user
+
+
+def get_user_settings(telegram_id) -> Optional[dict]:
+    """Fetch user profile/settings without decrypting `lms_password`."""
+    with DBContext() as db:
+        return db.fetchone(
+            """SELECT telegram_id, lms_username, lms_user_id, full_name, is_monitoring,
+                      notify_assign, notify_quiz, notify_resource, notify_grade,
+                      notify_announcement, notify_attendance, user_meta,
+                      use_moodle_api, enable_ical_feed, digest_enabled, digest_time,
+                      last_digest_date, notify_absence_risk, max_absence_pct,
+                      enable_web_push, check_interval, created_at, last_check
+               FROM users
+               WHERE telegram_id=?""",
+            (telegram_id,),
+        )
 
 
 def get_all_monitoring_users():
@@ -1003,7 +1039,9 @@ def set_user_notifications_enabled(telegram_id, enabled: bool) -> None:
                        notify_resource=0,
                        notify_grade=0,
                        notify_announcement=0,
-                       notify_attendance=0
+                       notify_attendance=0,
+                       notify_absence_risk=0,
+                       digest_enabled=0
                    WHERE telegram_id=?""",
                 (telegram_id,),
             )
@@ -1217,8 +1255,8 @@ def merge_user_meta(telegram_id, patch: dict) -> dict:
                     if nk in nested_patches:
                         expr = (
                             f"jsonb_set({expr}, '{{{nk}}}', "
-                            f"COALESCE(CASE WHEN jsonb_typeof(({expr})->'{nk}') = 'object' "
-                            f"THEN ({expr})->'{nk}' ELSE '{{}}'::jsonb END, '{{}}'::jsonb) || %s::jsonb, true)"
+                            f"COALESCE(CASE WHEN jsonb_typeof(base.m->'{nk}') = 'object' "
+                            f"THEN base.m->'{nk}' ELSE '{{}}'::jsonb END, '{{}}'::jsonb) || %s::jsonb, true)"
                         )
                         params.append(json.dumps(nested_patches[nk], ensure_ascii=False))
                 params.append(json.dumps(top_patch, ensure_ascii=False))
@@ -1415,6 +1453,17 @@ def revoke_all_app_sessions(telegram_id) -> int:
 def list_app_sessions(telegram_id):
     now_ts = int(time.time())
     with DBContext() as db:
+        expired_rows = db.fetchall(
+            "SELECT token_hash FROM app_sessions WHERE telegram_id=? AND expires_at IS NOT NULL AND expires_at <= ?",
+            (int(telegram_id), now_ts),
+        )
+        for row in expired_rows:
+            th = row.get("token_hash")
+            if th:
+                db.execute(
+                    "DELETE FROM push_subscriptions WHERE telegram_id=? AND device_token=?",
+                    (int(telegram_id), th),
+                )
         db.execute(
             "DELETE FROM app_sessions WHERE telegram_id=? AND expires_at IS NOT NULL AND expires_at <= ?",
             (int(telegram_id), now_ts),
@@ -1707,8 +1756,8 @@ def update_seen_content(telegram_id, content_id, content_type,
         if is_submitted is not None:
             db.execute(
                 """UPDATE seen_content
-                   SET content_name=?,
-                       content_url=?,
+                   SET content_name=COALESCE(?, content_name),
+                       content_url=COALESCE(?, content_url),
                        due_date=CASE WHEN ? <> '' THEN ? ELSE due_date END,
                        is_submitted=CASE WHEN ? = 1 THEN 1 ELSE is_submitted END
                    WHERE telegram_id=? AND content_id=? AND content_type=?""",
@@ -1717,8 +1766,8 @@ def update_seen_content(telegram_id, content_id, content_type,
         else:
             db.execute(
                 """UPDATE seen_content
-                   SET content_name=?,
-                       content_url=?,
+                   SET content_name=COALESCE(?, content_name),
+                       content_url=COALESCE(?, content_url),
                        due_date=CASE WHEN ? <> '' THEN ? ELSE due_date END
                    WHERE telegram_id=? AND content_id=? AND content_type=?""",
                 (name, url, due or "", due or "", telegram_id, str(content_id), content_type)
@@ -1982,6 +2031,15 @@ def delete_all_reminders(telegram_id):
         db.execute("DELETE FROM reminders WHERE telegram_id=?", (telegram_id,))
 
 
+def get_user_reminders(telegram_id) -> list:
+    """Return all reminder rows for a user ordered by due timestamp."""
+    with DBContext() as db:
+        return db.fetchall(
+            "SELECT * FROM reminders WHERE telegram_id=? ORDER BY due_ts ASC",
+            (telegram_id,),
+        )
+
+
 def get_upcoming_deadlines(telegram_id, limit=10) -> list:
     now = int(time.time())
     with DBContext() as db:
@@ -2021,7 +2079,8 @@ def upsert_grade(telegram_id, course_id, item_id, item_name, grade_val,
                 grade_max  = excluded.grade_max,
                 percentage = excluded.percentage,
                 feedback   = excluded.feedback,
-                item_url   = excluded.item_url
+                item_url   = excluded.item_url,
+                updated_at = CURRENT_TIMESTAMP
         """, (telegram_id, course_id, str(item_id), item_name,
               str(grade_val), str(grade_max), str(percentage),
               str(feedback), str(item_url)))
@@ -2129,7 +2188,8 @@ def upsert_attendance(telegram_id, course_id, att_id, taken_sessions=0, total_se
                 points_str     = excluded.points_str,
                 percentage_str = excluded.percentage_str,
                 sessions_json  = excluded.sessions_json,
-                att_url        = excluded.att_url
+                att_url        = excluded.att_url,
+                updated_at     = CURRENT_TIMESTAMP
         """, (telegram_id, course_id, str(att_id), int(taken_sessions or 0), int(total_sessions or 0),
               int(present_count or 0), int(absent_count or 0), int(late_count or 0), int(excused_count or 0),
               str(points_str or ""), str(percentage_str or ""), str(sessions_json or "[]"), final_url))

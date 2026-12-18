@@ -65,7 +65,7 @@
 - **أمر `/status` في تيليجرام (للمالك فقط):** يعرض حالة المحرك، وقت التشغيل (`uptime`)، آخر فحص ناجح، حالة WAF، عدد ومعدل الأخطاء، ومقاييس توفير طلبات Moodle API.
 - **نقطة `GET /health`:** تُعيد `200 OK` عند سلامة قاعدة البيانات أو `503 Service Unavailable` عند تعذّرها، وتتضمن حقول التشخيص غير الحساسة (`status`, `db`, `monitor_running`, `last_successful_check_at`, `waf_blocked`, `error_count`, `error_rate`, `uptime_seconds`) دون تسريب أي أسرار أو توكنات.
 - **سجلات JSON المهيكلة (`LOG_FORMAT=json`):** يُخرج البوت سجلات JSON قابلة للفهرسة مع تدوير ملفات تلقائي (`RotatingFileHandler` — `5MB × 3`). للتبديل إلى السجلات النصية التقليدية اضبط `LOG_FORMAT=text`.
-- **تنبيه توقّف الفحص (Stale Alert):** إذا مرّ أكثر من `STALE_MONITOR_SECONDS` (الافتراضي `3600` ثانية) دون فحص ناجح أثناء تفعيل المراقبة، يرسل النظام تنبيهاً للمالك (يمكن تعطيله عبر `ENABLE_STALE_ALERT=0`).
+- **تنبيه توقّف الفحص (Stale Alert):** معطّل افتراضياً (`ENABLE_STALE_ALERT=0`). يمكن تفعيله اختيارياً عبر `ENABLE_STALE_ALERT=1` و`STALE_MONITOR_SECONDS`.
 
 ---
 
@@ -119,7 +119,7 @@ python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().d
 | `VAPID_PRIVATE_KEY` | مع F7 | `""` | مفتاح VAPID الخاص (URL-safe Base64) |
 | `VAPID_SUBJECT` | مع F7 | `mailto:admin@example.com` | بريد/رابط تعريف المرسل وفق معيار VAPID |
 | `LOG_FORMAT` | اختياري (F8) | `json` | صيغة السجلات (`json` أو `text`) |
-| `ENABLE_STALE_ALERT` | اختياري (F8) | `1` | `1` لتنبيه المالك عند توقف الفحص لفترة طويلة |
+| `ENABLE_STALE_ALERT` | اختياري (F8) | `0` | `0` معطّل افتراضياً، `1` لتفعيل تنبيه المالك عند توقف الفحص |
 | `STALE_MONITOR_SECONDS` | اختياري (F8) | `3600` | مدة الخمول بالثواني قبل إطلاق تنبيه التوقف |
 
 ### الخطوة 4: تشغيل البوت وخادم التطبيق

@@ -49,36 +49,45 @@ def seed_course_snapshot(
 
     if include_seen:
         for item in assigns:
-            db.mark_seen(
-                tid,
-                cid,
-                item["id"],
-                "assign",
-                item.get("name", ""),
-                item.get("url", ""),
-                item.get("due_date", ""),
-                is_submitted=1 if item.get("is_submitted") else 0,
-            )
+            try:
+                db.mark_seen(
+                    tid,
+                    cid,
+                    item["id"],
+                    "assign",
+                    item.get("name", ""),
+                    item.get("url", ""),
+                    item.get("due_date", ""),
+                    is_submitted=1 if item.get("is_submitted") else 0,
+                )
+            except Exception as exc:
+                logger.warning("Error persisting assignment for course %s (user %s): %s", cid, tid, exc)
         for item in quizzes:
-            db.mark_seen(
-                tid,
-                cid,
-                item["id"],
-                "quiz",
-                item.get("name", ""),
-                item.get("url", ""),
-                item.get("due_date", ""),
-                is_submitted=1 if item.get("is_submitted") else 0,
-            )
+            try:
+                db.mark_seen(
+                    tid,
+                    cid,
+                    item["id"],
+                    "quiz",
+                    item.get("name", ""),
+                    item.get("url", ""),
+                    item.get("due_date", ""),
+                    is_submitted=1 if item.get("is_submitted") else 0,
+                )
+            except Exception as exc:
+                logger.warning("Error persisting quiz for course %s (user %s): %s", cid, tid, exc)
         for item in resources:
-            db.mark_seen(
-                tid,
-                cid,
-                item["id"],
-                "resource",
-                item.get("name", ""),
-                item.get("url", ""),
-            )
+            try:
+                db.mark_seen(
+                    tid,
+                    cid,
+                    item["id"],
+                    "resource",
+                    item.get("name", ""),
+                    item.get("url", ""),
+                )
+            except Exception as exc:
+                logger.warning("Error persisting resource for course %s (user %s): %s", cid, tid, exc)
 
     grades_saved = 0
     for g in grades:

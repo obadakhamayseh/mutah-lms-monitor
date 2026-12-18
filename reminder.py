@@ -355,14 +355,27 @@ class ReminderEngine:
             users = await self._run_db(db.get_all_monitoring_users)
 
         sent_count = 0
+        now_mono = time.monotonic()
+        quiet_cache = getattr(self, "_quiet_digest_checked", None)
+        if quiet_cache is None:
+            quiet_cache = {}
+            self._quiet_digest_checked = quiet_cache
+
         for user in users or []:
             due, today_amman_iso = is_digest_due(user, now=now)
             if not due:
                 continue
             tid = int(user["telegram_id"])
+            if now is None:
+                prev_quiet = quiet_cache.get(tid)
+                if prev_quiet and prev_quiet[0] == today_amman_iso and (now_mono - prev_quiet[1]) < 900:
+                    continue
             digest_html = await self._run_db(build_daily_digest, db, tid, now)
             if not digest_html:
+                if now is None:
+                    quiet_cache[tid] = (today_amman_iso, now_mono)
                 continue
+            quiet_cache.pop(tid, None)
             ok = await send_html_message(
                 self.bot,
                 tid,
@@ -416,8 +429,15 @@ class ReminderEngine:
         )
         if ok:
             logger.info("Reminder sent (%s) to %s for '%s'", slot, tid, raw_name)
+            user_loader = getattr(db, "get_user_settings", None) or getattr(db, "get_user", None)
+            user_pref = None
+            if callable(user_loader):
+                try:
+                    user_pref = await self._run_db(user_loader, tid)
+                except Exception:
+                    user_pref = None
             await self._fire_web_push(
-                None,
+                user_pref,
                 tid,
                 f"⏰ تذكير ({slot}): {raw_name}",
                 f"{raw_cname} — الموعد: {rem.get('due_str', '')}",

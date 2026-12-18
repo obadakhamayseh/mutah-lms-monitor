@@ -324,7 +324,7 @@ def test_m_valid_add_course_rejects_injected_url_and_accepts_positive_digits(api
 
 def test_m_valid_check_interval_strict_bounds_intact(api_client):
     init_data = _signed_init()
-    for bad in (4, 0, -1, 1441, "abc", True):
+    for bad in (2, 0, -1, 1441, "abc", True):
         r = api_client.post(
             "/api/update-settings",
             json={"check_interval": bad},
@@ -332,7 +332,7 @@ def test_m_valid_check_interval_strict_bounds_intact(api_client):
         )
         assert r.status_code == 400, f"Expected 400 for check_interval={bad!r}, got {r.status_code}"
 
-    for good in (5, 30, 1440):
+    for good in (3, 5, 30, 1440):
         r = api_client.post(
             "/api/update-settings",
             json={"check_interval": good},

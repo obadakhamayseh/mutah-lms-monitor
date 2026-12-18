@@ -250,7 +250,11 @@ async def _dispatch_callback(
         await handle_confirm_logout(q.message, tid, ctx, edit=True)
 
     elif data.startswith("view_"):
-        course_id = int(data.split("_", 1)[1])
+        raw_cid = data.split("_", 1)[1]
+        if not raw_cid.isdigit():
+            await _answer_once("⚠️ معرف المادة غير صالح.", show_alert=True)
+            return
+        course_id = int(raw_cid)
         if not user:
             await _answer_once("سجّل دخولك أولاً!", show_alert=True)
             return
@@ -258,13 +262,21 @@ async def _dispatch_callback(
         await fetch_course_fn(q.message, tid, user, course_id, edit=True, ctx=ctx)
 
     elif data.startswith("toggle_"):
-        course_id = int(data.split("_", 1)[1])
+        raw_cid = data.split("_", 1)[1]
+        if not raw_cid.isdigit():
+            await _answer_once("⚠️ معرف المادة غير صالح.", show_alert=True)
+            return
+        course_id = int(raw_cid)
         await _run_blocking(db.toggle_course, tid, course_id)
         await _answer_once("تم تغيير حالة المراقبة للمادة")
         await render_courses_fn(q.message, tid, edit=True)
 
     elif data.startswith("cToggle_"):
-        course_id = int(data.split("_", 1)[1])
+        raw_cid = data.split("_", 1)[1]
+        if not raw_cid.isdigit():
+            await _answer_once("⚠️ معرف المادة غير صالح.", show_alert=True)
+            return
+        course_id = int(raw_cid)
         await _run_blocking(db.toggle_course, tid, course_id)
         if not user:
             await _answer_once("سجّل دخولك أولاً!", show_alert=True)
@@ -273,11 +285,19 @@ async def _dispatch_callback(
         await fetch_course_fn(q.message, tid, user, course_id, edit=True, ctx=ctx)
 
     elif data.startswith("del_"):
-        course_id = int(data.split("_", 1)[1])
+        raw_cid = data.split("_", 1)[1]
+        if not raw_cid.isdigit():
+            await _answer_once("⚠️ معرف المادة غير صالح.", show_alert=True)
+            return
+        course_id = int(raw_cid)
         await handle_delete_course_prompt(q.message, tid, course_id)
 
     elif data.startswith("confirmDel_"):
-        course_id = int(data.split("_", 1)[1])
+        raw_cid = data.split("_", 1)[1]
+        if not raw_cid.isdigit():
+            await _answer_once("⚠️ معرف المادة غير صالح.", show_alert=True)
+            return
+        course_id = int(raw_cid)
         await _run_blocking(db.remove_course, tid, course_id)
         await _answer_once("🗑 تم حذف المادة بنجاح", show_alert=True)
         await render_courses_fn(q.message, tid, edit=True)
@@ -291,7 +311,11 @@ async def _dispatch_callback(
         await render_courses_fn(q.message, tid, edit=True)
 
     elif data.startswith("refresh_"):
-        course_id = int(data.split("_", 1)[1])
+        raw_cid = data.split("_", 1)[1]
+        if not raw_cid.isdigit():
+            await _answer_once("⚠️ معرف المادة غير صالح.", show_alert=True)
+            return
+        course_id = int(raw_cid)
         if not user:
             await _answer_once("سجّل دخولك أولاً!", show_alert=True)
             return

@@ -11,6 +11,7 @@ from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.ext import ContextTypes, ConversationHandler
 
 import database as db
+from config import LMS_BASE_URL
 from handlers.common import (
     STATE_ADD_COURSE,
     _back_kb,
@@ -256,7 +257,7 @@ async def add_course_got_id(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> i
             logger.debug("Could not edit course-not-found message: %s", exc)
         return STATE_ADD_COURSE
 
-    course_url = f"https://mulms.mutah.edu.jo/course/view.php?id={course_id}"
+    course_url = f"{LMS_BASE_URL.rstrip('/')}/course/view.php?id={course_id}"
     reminder_eng = get_reminder_engine(ctx)
     await _run_blocking(
         _seed_course_snapshot_sync,
@@ -428,8 +429,32 @@ async def handle_refresh_grades(
 
         try:
             await engine.run_with_user_scraper(tid, _sync_grades)
+        except (LMSWafError, LMSAuthError) as exc:
+            logger.warning("Failed to refresh grades via MonitorEngine for %s: %s", tid, exc)
+            await send_fn(
+                msg_obj,
+                f"⚠️ <b>تعذّر تحديث العلامات من LMS</b>\n\n{escape_html(str(exc))}",
+                [
+                    [InlineKeyboardButton("🍪 تجديد الجلسة بالكوكيز", callback_data="cookie_start")],
+                    [InlineKeyboardButton("🏅 عرض العلامات المحفوظة", callback_data="grades_menu"),
+                     InlineKeyboardButton("🏠 القائمة الرئيسية", callback_data="main_menu")],
+                ],
+                edit=True,
+            )
+            return
         except Exception as exc:
             logger.warning("Failed to refresh grades via MonitorEngine for %s: %s", tid, exc)
+            await send_fn(
+                msg_obj,
+                f"⚠️ <b>حدث خطأ أثناء تحديث العلامات:</b>\n{escape_html(str(exc)[:200])}",
+                [
+                    [InlineKeyboardButton("🔄 إعادة المحاولة", callback_data="refresh_grades"),
+                     InlineKeyboardButton("🏅 عرض العلامات المحفوظة", callback_data="grades_menu")],
+                    [InlineKeyboardButton("🏠 القائمة الرئيسية", callback_data="main_menu")],
+                ],
+                edit=True,
+            )
+            return
 
     render_fn = resolve_hook("_render_grades_view", _render_grades_view, _DEFAULT_RENDER_GRADES)
     await render_fn(msg_obj, tid, edit=True)
@@ -471,8 +496,32 @@ async def handle_refresh_announcements(
 
         try:
             await engine.run_with_user_scraper(tid, _sync_anns)
+        except (LMSWafError, LMSAuthError) as exc:
+            logger.warning("Failed to refresh announcements via MonitorEngine for %s: %s", tid, exc)
+            await send_fn(
+                msg_obj,
+                f"⚠️ <b>تعذّر تحديث الإعلانات من LMS</b>\n\n{escape_html(str(exc))}",
+                [
+                    [InlineKeyboardButton("🍪 تجديد الجلسة بالكوكيز", callback_data="cookie_start")],
+                    [InlineKeyboardButton("📢 عرض الإعلانات المحفوظة", callback_data="announcements_menu"),
+                     InlineKeyboardButton("🏠 القائمة الرئيسية", callback_data="main_menu")],
+                ],
+                edit=True,
+            )
+            return
         except Exception as exc:
             logger.warning("Failed to refresh announcements via MonitorEngine for %s: %s", tid, exc)
+            await send_fn(
+                msg_obj,
+                f"⚠️ <b>حدث خطأ أثناء تحديث الإعلانات:</b>\n{escape_html(str(exc)[:200])}",
+                [
+                    [InlineKeyboardButton("🔄 إعادة المحاولة", callback_data="refresh_announcements"),
+                     InlineKeyboardButton("📢 عرض الإعلانات المحفوظة", callback_data="announcements_menu")],
+                    [InlineKeyboardButton("🏠 القائمة الرئيسية", callback_data="main_menu")],
+                ],
+                edit=True,
+            )
+            return
 
     render_fn = resolve_hook(
         "_render_announcements_view", _render_announcements_view, _DEFAULT_RENDER_ANNOUNCEMENTS
@@ -511,8 +560,32 @@ async def handle_refresh_attendance(
 
         try:
             await engine.run_with_user_scraper(tid, _sync_att)
+        except (LMSWafError, LMSAuthError) as exc:
+            logger.warning("Failed to refresh attendance via MonitorEngine for %s: %s", tid, exc)
+            await send_fn(
+                msg_obj,
+                f"⚠️ <b>تعذّر تحديث الحضور من LMS</b>\n\n{escape_html(str(exc))}",
+                [
+                    [InlineKeyboardButton("🍪 تجديد الجلسة بالكوكيز", callback_data="cookie_start")],
+                    [InlineKeyboardButton("📋 عرض الحضور المحفوظ", callback_data="attendance_menu"),
+                     InlineKeyboardButton("🏠 القائمة الرئيسية", callback_data="main_menu")],
+                ],
+                edit=True,
+            )
+            return
         except Exception as exc:
             logger.warning("Failed to refresh attendance via MonitorEngine for %s: %s", tid, exc)
+            await send_fn(
+                msg_obj,
+                f"⚠️ <b>حدث خطأ أثناء تحديث الحضور:</b>\n{escape_html(str(exc)[:200])}",
+                [
+                    [InlineKeyboardButton("🔄 إعادة المحاولة", callback_data="refresh_attendance"),
+                     InlineKeyboardButton("📋 عرض الحضور المحفوظ", callback_data="attendance_menu")],
+                    [InlineKeyboardButton("🏠 القائمة الرئيسية", callback_data="main_menu")],
+                ],
+                edit=True,
+            )
+            return
 
     render_fn = resolve_hook("_render_attendance_view", _render_attendance_view, _DEFAULT_RENDER_ATTENDANCE)
     await render_fn(msg_obj, tid, edit=True)
@@ -532,7 +605,7 @@ async def handle_start_monitor(
         await _answer_once("لا توجد مواد مراقَبة!\nأضف مادة أولاً.", show_alert=True)
         return
     await _run_blocking(db.set_monitoring, tid, True)
-    iv_txt = _format_interval(user.get("check_interval", 300))
+    iv_txt = _format_interval(user.get("check_interval", 3))
     clist = "\n".join(f"  • <b>{escape_html(c['course_name'][:40])}</b>" for c in courses)
     send_fn = resolve_hook("_send", _send, _DEFAULT_SEND)
     await send_fn(
@@ -617,6 +690,13 @@ async def handle_check_now(
             f"{'✅' if status == 'ok' else '⚠️'} "
             f"<b>{'اكتمل الفحص' if status == 'ok' else 'الفحص غير مكتمل'}</b>\n\n{result}",
             kb,
+            edit=True,
+        )
+    else:
+        await send_fn(
+            msg_obj,
+            "⚠️ <b>محرك المراقبة غير متاح حالياً.</b>\n\nيرجى المحاولة مجدداً بعد لحظات.",
+            _back_kb(),
             edit=True,
         )
 

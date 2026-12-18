@@ -1113,21 +1113,21 @@ const assert = require('assert');
   const { ctx, evalInCtx, fetchCalls } = loadWebappP1();
   await ctx.fetchUserData();
 
-  // Check settingsPage options are all within [5, 1440] and include 5 and 1440
+  // Check settingsPage options are all within [3, 1440] and include 3 and 1440
   const html = ctx.settingsPage();
   const selectMatch = html.match(/<select[^>]*data-change="set-server-interval"[^>]*>([\s\S]*?)<\/select>/);
   assert(selectMatch, 'Expected check_interval <select> in settingsPage');
   const vals = [...selectMatch[1].matchAll(/<option\s+value="(\d+)"/g)].map(m => Number(m[1]));
   assert(vals.length >= 4, `Expected interval options, got ${vals}`);
   for (const v of vals) {
-    assert(v >= 5 && v <= 1440, `Interval option out of 5..1440 bounds: ${v}`);
+    assert(v >= 3 && v <= 1440, `Interval option out of 3..1440 bounds: ${v}`);
   }
-  assert(vals.includes(5), 'Expected 5 min option');
+  assert(vals.includes(3), 'Expected 3 min option');
   assert(vals.includes(1440), 'Expected 1440 min option');
 
   // Reject out-of-bounds values without sending API request
   fetchCalls.length = 0;
-  for (const bad of [0, 1, 2, 4, -10, 1441, 9999, 'abc', 7.5]) {
+  for (const bad of [0, 1, 2, -10, 1441, 9999, 'abc', 7.5]) {
     await ctx.setServerInterval(bad);
   }
   assert.strictEqual(
@@ -1137,9 +1137,9 @@ const assert = require('assert');
   );
   assert.strictEqual(evalInCtx('userProfile.check_interval'), 10);
 
-  // Accept boundary values 5 and 1440
-  await ctx.setServerInterval(5);
-  assert.strictEqual(evalInCtx('userProfile.check_interval'), 5);
+  // Accept boundary values 3 and 1440
+  await ctx.setServerInterval(3);
+  assert.strictEqual(evalInCtx('userProfile.check_interval'), 3);
   await ctx.setServerInterval(1440);
   assert.strictEqual(evalInCtx('userProfile.check_interval'), 1440);
   assert.strictEqual(fetchCalls.filter(c => c.url === '/api/update-settings').length, 2);

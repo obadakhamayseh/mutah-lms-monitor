@@ -102,7 +102,7 @@ class MonitorEngine:
         self._course_cache = {}  # (tid, course_id) -> (timestamp, content)
         self._tick_error_count: int = 0
         self._tick_backoff_until: float = 0.0
-        self.COURSE_CACHE_TTL = 300  # 5 minutes shared cache TTL
+        self.COURSE_CACHE_TTL = 120  # 2 minutes shared cache TTL (< 3m periodic check interval)
         self.WAF_BACKOFF_SECONDS = 900  # 15 minutes polite cooldown if WAF triggers
         self.TRANSIENT_BACKOFF_SECONDS = 300  # 5 minutes retry backoff on temporary login errors
 
@@ -199,6 +199,9 @@ class MonitorEngine:
             if logout and hasattr(db, "clear_lms_session"):
                 await self._run_db(db.clear_lms_session, tid)
             await self._discard_session_async(tid, logout=logout)
+        with self._state_lock:
+            if not lock.locked():
+                self._user_locks.pop(tid, None)
 
     def invalidate_user_session(
         self, telegram_id: int, logout: bool = True, timeout: float = 10.0
@@ -232,6 +235,12 @@ class MonitorEngine:
         with self._state_lock:
             current = self._sessions.pop(tid, None)
             self._clear_user_state_locked(tid)
+            self._user_locks.pop(tid, None)
+        if logout and hasattr(db, "clear_lms_session"):
+            try:
+                db.clear_lms_session(tid)
+            except Exception as exc:
+                logger.debug("Ignoring DB LMS session clear error for %s: %s", tid, exc)
         if current:
             self._close_scraper_sync(current[2], logout=logout)
 
@@ -275,21 +284,26 @@ class MonitorEngine:
             replace_existing=True,
             next_run_time=datetime.now(JORDAN_TZ),
         )
-        scheduler.add_job(
-            self._scheduled_stale_watchdog,
-            trigger="interval",
-            seconds=self.STALE_WATCHDOG_INTERVAL_SECONDS,
-            id=self.STALE_WATCHDOG_JOB_ID,
-            name="MonitorEngine stale-monitor watchdog",
-            coalesce=True,
-            max_instances=1,
-            misfire_grace_time=self.MISFIRE_GRACE_TIME,
-            replace_existing=True,
+        if getattr(config, "ENABLE_STALE_ALERT", False):
+            scheduler.add_job(
+                self._scheduled_stale_watchdog,
+                trigger="interval",
+                seconds=self.STALE_WATCHDOG_INTERVAL_SECONDS,
+                id=self.STALE_WATCHDOG_JOB_ID,
+                name="MonitorEngine stale-monitor watchdog",
+                coalesce=True,
+                max_instances=1,
+                misfire_grace_time=self.MISFIRE_GRACE_TIME,
+                replace_existing=True,
+            )
+        keepalive_interval = max(
+            15,
+            int(getattr(config, "KEEPALIVE_INTERVAL_SECONDS", self.KEEPALIVE_INTERVAL_SECONDS)),
         )
         scheduler.add_job(
             self._scheduled_keepalive,
             trigger="interval",
-            seconds=self.KEEPALIVE_INTERVAL_SECONDS,
+            seconds=keepalive_interval,
             id=self.KEEPALIVE_JOB_ID,
             name="MonitorEngine session keepalive",
             coalesce=True,
@@ -376,8 +390,23 @@ class MonitorEngine:
         """Lightweight background keepalive to keep Moodle sessions continuously warm (runs every 1m)."""
         if not self._running:
             return
+        task = self._track_task(self._run_keepalive())
+        try:
+            await task
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            logger.debug("Scheduled keepalive error: %s", exc)
+
+    async def _run_keepalive(self) -> None:
+        if not self._running:
+            return
         users = await self._run_db(db.get_all_monitoring_users)
-        idle_threshold = max(10, min(getattr(self, "KEEPALIVE_INTERVAL_SECONDS", 60) - 15, 45))
+        keepalive_sec = max(
+            15,
+            int(getattr(config, "KEEPALIVE_INTERVAL_SECONDS", getattr(self, "KEEPALIVE_INTERVAL_SECONDS", 60))),
+        )
+        idle_threshold = max(10, min(keepalive_sec - 15, 45))
         for user in users:
             tid = int(user["telegram_id"])
             with self._state_lock:
@@ -388,33 +417,36 @@ class MonitorEngine:
             now = time.monotonic()
             if auth_needed or now < waf_until or now < transient_until:
                 continue
-            if current is None:
-                # After a restart, restore any persisted LMS session so keepalive keeps it warm immediately
-                restored = self._get_session(user)
-                if not getattr(restored, "logged_in", False):
+            lock = self._user_locks.setdefault(tid, asyncio.Lock())
+            async with lock:
+                with self._state_lock:
+                    current = self._sessions.get(tid)
+                if current is None:
+                    # After a restart, restore any persisted LMS session so keepalive keeps it warm immediately
+                    restored = await self._run_db(self._get_session, user)
+                    if not getattr(restored, "logged_in", False):
+                        continue
+                    scraper = restored
+                elif not getattr(current[2], "logged_in", False):
                     continue
-                scraper = restored
-            elif not getattr(current[2], "logged_in", False):
-                continue
-            else:
-                scraper = current[2]
-            # Clear a previous WAF cooldown only after its backoff has elapsed, then
-            # let the normal keepalive check determine whether the session survived.
-            if getattr(scraper, "waf_blocked", False) is True:
-                with getattr(scraper, "_state_lock", threading.RLock()):
-                    scraper.waf_blocked = False
-                clear_cooldown = getattr(getattr(scraper, "http", None), "clear_waf_cooldown", None)
-                if callable(clear_cooldown):
-                    clear_cooldown()
-            # Ping if idle for more than idle_threshold (default 45s) to avoid 1-minute server disconnect
-            if time.monotonic() - getattr(scraper, "last_request_at", 0.0) >= idle_threshold:
-                lock = self._user_locks.setdefault(tid, asyncio.Lock())
-                async with lock:
+                else:
+                    scraper = current[2]
+                # Clear a previous WAF cooldown only after its backoff has elapsed, then
+                # let the normal keepalive check determine whether the session survived.
+                if getattr(scraper, "waf_blocked", False) is True:
+                    with getattr(scraper, "_state_lock", threading.RLock()):
+                        scraper.waf_blocked = False
+                    clear_cooldown = getattr(getattr(scraper, "http", None), "clear_waf_cooldown", None)
+                    if callable(clear_cooldown):
+                        clear_cooldown()
+                # Ping if idle for more than idle_threshold (default 45s) to avoid 1-minute server disconnect
+                if time.monotonic() - getattr(scraper, "last_request_at", 0.0) >= idle_threshold:
                     try:
                         loop = asyncio.get_running_loop()
                         ok = await loop.run_in_executor(None, scraper.keep_session_alive)
                         if ok:
                             logger.debug("Keepalive ping successful for user %s", tid)
+                            get_observability().record_heartbeat()
                             await self._persist_scraper_session_async(tid, scraper)
                         else:
                             session_expired = getattr(scraper, "session_expired", None)
@@ -489,14 +521,17 @@ class MonitorEngine:
     async def _scheduled_stale_watchdog(self) -> None:
         if not self._running:
             return
+        task = self._track_task(self._check_stale_monitor())
         try:
-            await self._check_stale_monitor()
+            await task
+        except asyncio.CancelledError:
+            raise
         except Exception as exc:
             logger.warning("Stale monitor watchdog error: %s", exc)
 
     async def _check_stale_monitor(self, *, now_ts: Optional[float] = None) -> bool:
         """Alert OWNER_TELEGRAM_ID once if monitoring has gone stale while active users exist (F8)."""
-        if not getattr(config, "ENABLE_STALE_ALERT", True):
+        if not getattr(config, "ENABLE_STALE_ALERT", False):
             return False
         obs = get_observability()
         threshold = int(getattr(config, "STALE_MONITOR_SECONDS", 3600))
@@ -504,6 +539,11 @@ class MonitorEngine:
             return False
         users = await self._run_db(db.get_all_monitoring_users)
         if not users:
+            return False
+        owner_id = int(getattr(config, "OWNER_TELEGRAM_ID", 0))
+        if owner_id <= 0:
+            return False
+        if not obs.claim_stale_alert(threshold, now_ts=now_ts):
             return False
 
         snap = obs.snapshot(now_ts=now_ts)
@@ -519,9 +559,6 @@ class MonitorEngine:
             f"❌ عدد الأخطاء: <b>{int(snap.get('error_count', 0))}</b>\n"
             "💡 استخدم /status لمراجعة التفاصيل أو /start لإعادة فحص الجلسة."
         )
-        owner_id = int(getattr(config, "OWNER_TELEGRAM_ID", 0))
-        if owner_id <= 0:
-            return False
         sent = await send_html_message(
             self.bot,
             owner_id,
@@ -530,9 +567,9 @@ class MonitorEngine:
             on_forbidden=self._on_forbidden,
         )
         if sent:
-            obs.mark_stale_alerted(True)
             logger.warning("Stale monitor alert delivered to owner %s", owner_id)
             return True
+        obs.mark_stale_alerted(False)
         return False
 
     async def _fire_web_push(
@@ -675,9 +712,25 @@ class MonitorEngine:
                 with self._state_lock:
                     self._auth_required.discard(tid)
                     self._auth_alerted.discard(tid)
+            with self._state_lock:
+                if not lock.locked():
+                    self._user_locks.pop(tid, None)
         tasks = [self._track_task(self._safe_check_user(user)) for user in users]
         if tasks:
             await asyncio.gather(*tasks, return_exceptions=True)
+            # Record a healthy scheduler heartbeat when at least one active user is
+            # healthy and simply waiting for their next scheduled interval (e.g. 5h),
+            # preventing false-positive Stale Monitor alerts between long check intervals.
+            now_mono = time.monotonic()
+            with self._state_lock:
+                has_healthy_idle = any(
+                    tid not in self._auth_required
+                    and now_mono >= self._waf_backoff_until.get(tid, 0.0)
+                    and now_mono >= self._transient_backoff_until.get(tid, 0.0)
+                    for tid in active_ids
+                )
+            if has_healthy_idle:
+                get_observability().record_heartbeat()
 
     async def _safe_check_user(self, user: dict):
         async with self._check_slots:
@@ -707,7 +760,7 @@ class MonitorEngine:
             if last_dt.tzinfo is None:
                 last_dt = last_dt.replace(tzinfo=timezone.utc)
             elapsed = (datetime.now(timezone.utc) - last_dt.astimezone(timezone.utc)).total_seconds()
-            interval_min = max(1, int(user.get("check_interval", 300)))
+            interval_min = max(1, int(user.get("check_interval", 3)))
             return elapsed >= interval_min * 60
         except (TypeError, ValueError):
             return True
@@ -737,7 +790,7 @@ class MonitorEngine:
             if hasattr(db, "clear_lms_session"):
                 await self._run_db(db.clear_lms_session, tid)
             await self._discard_session_async(tid, logout=False)
-        scraper = self._get_session(user)
+        scraper = await self._run_db(self._get_session, user)
         if scraper.logged_in:
             return scraper, None
 
@@ -1327,6 +1380,22 @@ class MonitorEngine:
 
         events = []
 
+        if is_first_seed:
+            # H9: Delegate silent initial persistence of seen_content, grades, announcements,
+            # attendance & is_seeded to sync_service without flooding notifications on first scan.
+            await self._run_db(
+                seed_course_snapshot,
+                db,
+                tid,
+                cid,
+                content,
+                course_name=cname,
+                mark_seeded=True,
+                reminder_engine=None,
+                include_seen=True,
+            )
+            return events, all_sends_ok, False, False
+
         for item in assignments:
             event = await self._run_db(
                 self._collect_change, tid, cid, cname, item, "assign", user.get("notify_assign", 1)
@@ -1347,21 +1416,6 @@ class MonitorEngine:
             )
             if event:
                 events.append(event)
-
-        if is_first_seed:
-            # H9: Delegate silent initial persistence of grades, announcements, attendance & is_seeded to sync_service
-            await self._run_db(
-                seed_course_snapshot,
-                db,
-                tid,
-                cid,
-                content,
-                course_name=cname,
-                mark_seeded=True,
-                reminder_engine=None,
-                include_seen=False,
-            )
-            return events, all_sends_ok, False, False
 
         # 4. Gradebook & Quiz Marks Radar (seeded course)
         try:
@@ -1534,23 +1588,30 @@ class MonitorEngine:
                 old_att = await self._run_db(db.get_attendance, tid, cid, att_id)
 
                 old_sessions_map = {}
+                old_date_counts: dict[str, int] = {}
                 if old_att and old_att.get("sessions_json"):
                     try:
                         for s in json.loads(old_att["sessions_json"]):
-                            if s.get("date"):
-                                old_sessions_map[s["date"]] = s.get("status", "")
+                            s_date = s.get("date")
+                            if s_date:
+                                occ = old_date_counts.get(s_date, 0)
+                                old_date_counts[s_date] = occ + 1
+                                old_sessions_map[(s_date, occ)] = s.get("status", "")
                     except Exception:
                         pass
 
                 new_sessions = att.get("sessions", [])
                 changed_sessions = []
+                new_date_counts: dict[str, int] = {}
                 if user.get("notify_attendance", 1):
                     for s in new_sessions:
                         s_date = s.get("date", "")
                         s_status = s.get("status", "")
                         if not s_date or not s_status:
                             continue
-                        prev_st = old_sessions_map.get(s_date)
+                        occ = new_date_counts.get(s_date, 0)
+                        new_date_counts[s_date] = occ + 1
+                        prev_st = old_sessions_map.get((s_date, occ))
                         if prev_st != s_status:
                             changed_sessions.append((s, prev_st))
 
@@ -1945,7 +2006,7 @@ class MonitorEngine:
         tid = int(telegram_id)
         lock = self._user_locks.setdefault(tid, asyncio.Lock())
         async with lock:
-            scraper = self._get_session(user)
+            scraper = await self._run_db(self._get_session, user)
             with self._state_lock:
                 needs_relogin = (not scraper.logged_in) or (tid in self._auth_required)
             if needs_relogin:

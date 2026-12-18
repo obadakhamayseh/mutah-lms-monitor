@@ -4,7 +4,7 @@
    - /api/user-data: network-first, falls back to the last cached snapshot.
    - 401/403 responses evict cached user-data and are never cached; no non-OK response is cached.
    - Other API calls are never cached. */
-const VERSION = 'v5';
+const VERSION = 'v6';
 const SHELL_CACHE = 'shell-' + VERSION;
 const DATA_CACHE = 'data-' + VERSION;
 const FONT_CACHE = 'fonts-' + VERSION;
@@ -81,12 +81,16 @@ async function cacheFirstStatic(request, cacheKey) {
   const cache = await caches.open(SHELL_CACHE);
   const key = cacheKey || request;
   const hit = (await cache.match(key)) || (await cache.match(request));
+  const net = fetch(request)
+    .then(async (res) => {
+      if (res && res.ok) {
+        await cache.put(key, res.clone());
+      }
+      return res;
+    })
+    .catch(() => hit);
   if (hit) return hit;
-  const res = await fetch(request);
-  if (res && res.ok) {
-    await cache.put(key, res.clone());
-  }
-  return res;
+  return await net;
 }
 
 self.addEventListener('fetch', (event) => {

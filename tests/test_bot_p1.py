@@ -540,7 +540,7 @@ def test_h13_post_shutdown_awaits_engine_stop_and_tasks_before_db_close(monkeypa
 
 # ── H16: check_interval bounds 5..1440 ───────────────────────────────────────
 
-@pytest.mark.parametrize("bad_cb", ["iv_0", "iv_1", "iv_2", "iv_4", "iv_-5", "iv_1441", "iv_9999", "iv_abc"])
+@pytest.mark.parametrize("bad_cb", ["iv_0", "iv_1", "iv_2", "iv_-5", "iv_1441", "iv_9999", "iv_abc"])
 def test_h16_check_interval_rejects_out_of_range_and_invalid(monkeypatch, bad_cb):
     updated = []
     monkeypatch.setattr(bot.db, "get_user", lambda tid: FAKE_USER)
@@ -557,7 +557,7 @@ def test_h16_check_interval_rejects_out_of_range_and_invalid(monkeypatch, bad_cb
     assert q.answer.await_args.kwargs.get("show_alert") is True
 
 
-@pytest.mark.parametrize("good_cb,expected", [("iv_5", 5), ("iv_10", 10), ("iv_60", 60), ("iv_1440", 1440)])
+@pytest.mark.parametrize("good_cb,expected", [("iv_3", 3), ("iv_5", 5), ("iv_10", 10), ("iv_60", 60), ("iv_1440", 1440)])
 def test_h16_check_interval_accepts_valid_bounds(monkeypatch, good_cb, expected):
     updated = []
     monkeypatch.setattr(bot.db, "get_user", lambda tid: FAKE_USER)
@@ -592,7 +592,7 @@ def test_h16_settings_keyboard_has_no_interval_below_5_or_above_1440(monkeypatch
             if cb.startswith("iv_"):
                 iv_values.append(int(cb.split("_", 1)[1]))
     assert iv_values, "Settings must expose check_interval buttons"
-    assert all(5 <= v <= 1440 for v in iv_values), f"All interval buttons must be in 5..1440; got {iv_values}"
+    assert all(3 <= v <= 1440 for v in iv_values), f"All interval buttons must be in 3..1440; got {iv_values}"
 
 
 def test_h12_safe_edit_or_reply_html_retries_and_handles_forbidden(monkeypatch):

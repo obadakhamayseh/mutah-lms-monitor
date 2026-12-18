@@ -68,6 +68,13 @@ def register_handlers(app: Application) -> None:
         },
         fallbacks=[
             CommandHandler("start", cmd_start),
+            CommandHandler("courses", cmd_courses),
+            CommandHandler("logout", cmd_logout),
+            CommandHandler("app", cmd_app),
+            CommandHandler("pair", cmd_pair),
+            CommandHandler("unlink", cmd_unlink),
+            CommandHandler("help", cmd_help),
+            CommandHandler("status", status_cmd),
             CallbackQueryHandler(login_start, pattern="^login_start$"),
             CallbackQueryHandler(add_course_start, pattern="^add_course_start$"),
             CallbackQueryHandler(cookie_start, pattern="^cookie_start$"),
@@ -81,7 +88,6 @@ def register_handlers(app: Application) -> None:
     app.add_handler(conv_handler)
     app.add_handler(CommandHandler("start", cmd_start))
     app.add_handler(CommandHandler("courses", cmd_courses))
-    app.add_handler(CommandHandler("cookie", cmd_cookie))
     app.add_handler(CommandHandler("logout", cmd_logout))
     app.add_handler(CommandHandler("app", cmd_app))
     app.add_handler(CommandHandler("pair", cmd_pair))

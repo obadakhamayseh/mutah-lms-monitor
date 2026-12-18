@@ -136,7 +136,7 @@ function openCourse(id) {
   window.scrollTo({ top: 0, behavior: 'smooth' });
 }
 
-function saveSingleCourseMeta(cid) {
+async function saveSingleCourseMeta(cid) {
   const c = course(cid);
   const meta = {
     code: document.getElementById('metaCode')?.value?.trim() || `ID ${cid}`,
@@ -144,10 +144,18 @@ function saveSingleCourseMeta(cid) {
     room: document.getElementById('metaRoom')?.value?.trim() || 'LMS',
     time: document.getElementById('metaTime')?.value?.trim() || ''
   };
+  const creditsEl = document.getElementById('metaCredits');
+  const newCredits = creditsEl ? parseInt(creditsEl.value, 10) : NaN;
+  const creditsChanged = Number.isInteger(newCredits) && newCredits >= 1 && newCredits <= 12 && newCredits !== Number(c.credit_hours || 3);
+
   courseMeta[cid] = meta;
   Object.assign(c, meta);
   persist(true);
   closeModal();
+  if (creditsChanged && typeof saveCourseCredits === 'function') {
+    const ok = await saveCourseCredits(cid, newCredits);
+    if (ok) await fetchUserData();
+  }
   render();
   toast('تم حفظ بيانات المقرر');
 }
@@ -364,6 +372,7 @@ const _CLICK_ACTIONS = Object.assign(Object.create(null), {
   'close-modal-backdrop': (el, e) => { if (e.target === el) closeModal(); },
   'submit-pair-code': () => submitPairCode(),
   'sync-now': () => syncNow(),
+  'toggle-theme': () => toggleTheme(),
   'open-more-menu': () => openMoreMenuModal(),
   'submit-login': () => submitLogin(),
   'open-course': (el) => openCourse(el.dataset.id),
@@ -480,6 +489,7 @@ document.addEventListener('error', (e) => {
 // Initial render & live fetch (waits for DOMContentLoaded when deferred scripts load)
 async function boot() {
   initTelegramWebApp();
+  if (typeof initTheme === 'function') initTheme();
   if ('serviceWorker' in navigator && !isInTelegram() && location.protocol.startsWith('http')) {
     navigator.serviceWorker.register('/sw.js').catch(() => {});
   }
@@ -504,7 +514,10 @@ async function boot() {
     try { await pairWithCode(urlCode); toast('تم ربط الجهاز بنجاح'); }
     catch (e) { showPairing(e.message); }
   }
-  fetchUserData();
+  await fetchUserData();
+  if (active === 'settings' && typeof loadSettingsAuxData === 'function') {
+    loadSettingsAuxData();
+  }
   // Live refresh of relative time in header every 30s
   setInterval(updateTopBar, 30000);
 }

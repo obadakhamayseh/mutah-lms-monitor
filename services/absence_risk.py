@@ -90,7 +90,8 @@ def calculate_absence_risk(
 
 def evaluate_user_absence_risks(db: Any, telegram_id: int) -> list[dict[str, Any]]:
     """Evaluate absence risks across all courses with attendance data for a user."""
-    user = db.get_user(telegram_id)
+    user_loader = getattr(db, "get_user_settings", None) or db.get_user
+    user = user_loader(telegram_id)
     if not user:
         return []
 

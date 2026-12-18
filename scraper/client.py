@@ -207,6 +207,21 @@ class LMSWafError(RuntimeError):
     """Raised when the university WAF/NetScaler requests human CAPTCHA validation."""
 
 
+class _SafeLMSSession(requests.Session):
+    """requests.Session subclass that validates redirect targets against the LMS allowlist BEFORE following."""
+
+    def resolve_redirects(self, resp, req, *args, **kwargs):
+        loc = resp.headers.get("location") if hasattr(resp, "headers") else None
+        if loc:
+            target_url = urljoin(getattr(resp, "url", "") or getattr(req, "url", ""), loc)
+            try:
+                _assert_allowed_url(target_url)
+            except ValueError:
+                _close_response(resp)
+                raise
+        return super().resolve_redirects(resp, req, *args, **kwargs)
+
+
 class LMSHttpClient:
     """Thread-safe HTTP client for LMS requests with pacing, WAF cooldown, and host allowlist."""
 
@@ -219,7 +234,7 @@ class LMSHttpClient:
         session: requests.Session | None = None,
     ):
         self._lock = threading.RLock()
-        self.session = session or requests.Session()
+        self.session = session or _SafeLMSSession()
         self.session.trust_env = False
         proxy = os.getenv("LMS_PROXY_URL", "").strip()
         if proxy:

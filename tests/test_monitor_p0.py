@@ -73,7 +73,8 @@ def test_c2_monitor_scans_courses_strictly_sequentially():
             {"course_id": 104, "course_name": "C4"},
         ]
 
-        with patch("monitor.db.get_course_items", return_value=[]), \
+        with patch("monitor.db.is_course_seeded", return_value=True), \
+             patch("monitor.db.get_course_items", return_value=[]), \
              patch("monitor.db.get_user_grades", return_value=[]), \
              patch("monitor.db.get_user_announcements", return_value=[]):
             sent, complete = await eng._scan_user(user, courses, scraper, bypass_cache=True)
@@ -118,7 +119,8 @@ def test_c2_monitor_stops_scan_on_waf_fetch_result():
             {"course_id": 202, "course_name": "C2"},
         ]
 
-        with patch("monitor.db.get_course_items", return_value=[]), \
+        with patch("monitor.db.is_course_seeded", return_value=True), \
+             patch("monitor.db.get_course_items", return_value=[]), \
              patch("monitor.db.get_user_grades", return_value=[]):
             _, complete = await eng._scan_user(user, courses, scraper, bypass_cache=True)
 
@@ -195,7 +197,8 @@ def test_c3_monitor_excludes_mod_url_from_auto_download_and_bounds_downloads():
         }
         courses = [{"course_id": 301, "course_name": "Networks"}]
 
-        with patch("monitor.db.get_course_items", return_value=[]), \
+        with patch("monitor.db.is_course_seeded", return_value=True), \
+             patch("monitor.db.get_course_items", return_value=[]), \
              patch("monitor.db.get_user_grades", return_value=[]), \
              patch("monitor.db.get_seen_content", return_value=None), \
              patch("monitor.db.mark_seen"), \

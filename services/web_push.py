@@ -59,7 +59,8 @@ def send_web_push_to_user(
         result["enabled"] = True
 
         try:
-            user = db.get_user(telegram_id)
+            user_loader = getattr(db, "get_user_settings", None) or db.get_user
+            user = user_loader(telegram_id)
         except Exception as exc:
             logger.warning("Web Push failed reading user %s: %s", telegram_id, exc)
             result["skipped"] = True

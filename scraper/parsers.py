@@ -579,7 +579,17 @@ def parse_assignment_status_soup(soup: BeautifulSoup) -> dict[str, Any]:
                 result["is_submitted"] = True
 
         elif any(k in header for k in ["file submissions", "تسليمات الملفات", "online text", "نص عبر الإنترنت"]):
-            if val and val not in ("-", "—"):
+            val_low = val.strip().lower()
+            if (
+                val_low
+                and val_low not in ("-", "—", "none", "empty", "لا يوجد", "لا توجد")
+                and parse_submission_state(val) is not False
+                and not re.search(
+                    r"\b(?:no\s+files?|nothing\s+has\s+been\s+submitted|0\s+files?)\b|لا\s+توجد\s+ملفات|لا\s+يوجد\s+ملفات",
+                    val_low,
+                    re.I,
+                )
+            ):
                 result["is_submitted"] = True
 
         elif any(k in header for k in ["time remaining", "الوقت المتبقي"]):
@@ -710,9 +720,21 @@ def parse_grades_soup(soup: BeautifulSoup, course_id: int, fallback_url: str = "
         ):
             continue
 
-        for menu_el in grade_cell.find_all(class_=re.compile(r"action-menu|dropdown")):
-            menu_el.decompose()
-        grade_val = grade_cell.get_text(" ", strip=True)
+        menu_re = re.compile(r"action-menu|dropdown")
+        grade_parts: list[str] = []
+        for s_node in grade_cell.strings:
+            if any(
+                parent is not grade_cell
+                and parent.get("class")
+                and any(menu_re.search(c) for c in parent.get("class", []))
+                for parent in s_node.parents
+                if getattr(parent, "name", None)
+            ):
+                continue
+            txt = str(s_node).strip()
+            if txt:
+                grade_parts.append(txt)
+        grade_val = " ".join(grade_parts)
         grade_val = re.sub(
             r"\b(?:Actions|Grade analysis|الإجراءات|تحليل الدرجة)\b",
             "",

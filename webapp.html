@@ -5,7 +5,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
   <meta name="referrer" content="no-referrer">
-  <meta name="theme-color" content="#2457a7">
+  <meta name="theme-color" content="#1d4ed8">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-title" content="دفتر الطالب">
@@ -63,13 +63,30 @@
         </div>
       </div>
       <div class="right-head">
-        <div class="sync" id="syncBox" aria-live="polite">● <b id="syncState">مزامنة نشطة</b> <span id="syncLong"
-            class="sync-long">· آخر فحص <span id="syncWhen">الآن</span></span></div>
+        <div class="sync" id="syncBox" aria-live="polite"><span class="sync-dot" aria-hidden="true"></span><b
+            id="syncState">مزامنة نشطة</b> <span id="syncLong" class="sync-long">· آخر فحص <span
+              id="syncWhen">الآن</span></span></div>
         <button type="button" class="icon-btn" title="مركز الإشعارات" aria-label="مركز الإشعارات" data-action="go"
-          data-page="notifications">♧<sup id="bellCount"
-            style="font-size:8px;color:#a14f49;font-weight:700"></sup></button>
+          data-page="notifications">
+          <svg class="ui-ico" viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9" />
+            <path d="M10.3 21a1.94 1.94 0 0 0 3.4 0" />
+          </svg>
+          <span class="bell-badge" id="bellCount"></span>
+        </button>
         <button type="button" class="icon-btn" id="btnSyncTop" title="مزامنة الآن من LMS"
-          aria-label="مزامنة الآن من LMS" data-action="sync-now">↻</button>
+          aria-label="مزامنة الآن من LMS" data-action="sync-now">
+          <svg class="ui-ico" viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M21 12a9 9 0 1 1-2.64-6.36" />
+            <polyline points="21 3 21 9 15 9" />
+          </svg>
+        </button>
+        <button type="button" class="icon-btn" id="btnThemeToggle" title="تبديل الوضع الليلي / النهاري"
+          aria-label="تبديل الوضع الليلي" data-action="toggle-theme">
+          <svg class="ui-ico" viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z" />
+          </svg>
+        </button>
         <button type="button" class="avatar" id="userAvatar" title="الإعدادات والحساب" aria-label="الإعدادات والحساب"
           data-action="go" data-page="settings">ط</button>
       </div>

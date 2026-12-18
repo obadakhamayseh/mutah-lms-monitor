@@ -75,7 +75,7 @@ VAPID_SUBJECT: str = (
 ).strip() or "mailto:admin@example.com"
 ENABLE_WEB_PUSH: bool = _env_bool("ENABLE_WEB_PUSH", False)
 LOG_FORMAT: str = (os.environ.get("LOG_FORMAT", "json") or "json").strip().lower() or "json"
-ENABLE_STALE_ALERT: bool = _env_bool("ENABLE_STALE_ALERT", True)
+ENABLE_STALE_ALERT: bool = _env_bool("ENABLE_STALE_ALERT", False)
 STALE_MONITOR_SECONDS: int = _env_int("STALE_MONITOR_SECONDS", 3600)
 KEEPALIVE_INTERVAL_SECONDS: int = _env_int("KEEPALIVE_INTERVAL_SECONDS", 60)
 
@@ -87,7 +87,7 @@ LMS_API_URL = f"{LMS_BASE_URL}/webservice/rest/server.php"
 DATABASE_PATH = "lms_monitor.db"
 DATABASE_URL = os.getenv("DATABASE_URL", "")
 DIRECT_URL = os.getenv("DIRECT_URL", "")
-CHECK_INTERVAL_MINUTES = 300
+CHECK_INTERVAL_MINUTES = 3
 
 MESSAGES = {
     "welcome": (

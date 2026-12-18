@@ -398,7 +398,8 @@ def test_all_six_js_files_pass_node_check():
 @requires_node
 def test_sw_v5_push_and_notificationclick_handlers_and_xss_url_blocking():
     sw_text = SW_JS.read_text(encoding="utf-8")
-    assert "const VERSION = 'v5';" in sw_text, "sw.js VERSION must be bumped to 'v5'"
+    ver_match = re.search(r"const VERSION = 'v(\d+)';", sw_text)
+    assert ver_match and int(ver_match.group(1)) >= 5, "sw.js VERSION must be v5 or newer"
     assert "Promise.allSettled" in sw_text
     assert "/logo.png" in sw_text
     assert "/static/" in sw_text

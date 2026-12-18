@@ -1,7 +1,7 @@
 /* Application constants, client state, safe localStorage JSON helpers, session cleanup & persistence */
 
 const STORAGE_KEY = 'mutahStudentNotebook';
-const CHECK_INTERVAL_MIN = 5;
+const CHECK_INTERVAL_MIN = 3;
 const CHECK_INTERVAL_MAX = 1440;
 const MAX_ABSENCE_PCT_MIN = 1;
 const MAX_ABSENCE_PCT_MAX = 50;
@@ -32,7 +32,7 @@ function _defaultUserProfile() {
     full_name: 'طالب جامعة مؤتة',
     lms_username: '',
     is_monitoring: true,
-    check_interval: 300,
+    check_interval: 3,
     last_check: 'لم يتم بعد',
     notify_assign: true,
     notify_quiz: true,
@@ -176,6 +176,46 @@ async function clearClientSession() {
   syncLogs = [];
 }
 
+let _persistInFlight = false;
+let _persistQueued = false;
+
+function _flushUserMetaToServer() {
+  if (!isLoggedIn) {
+    _persistQueued = false;
+    return;
+  }
+  if (_persistInFlight) {
+    _persistQueued = true;
+    return;
+  }
+  _persistInFlight = true;
+  _persistQueued = false;
+  apiFetch('/api/user-meta', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      tid: getTelegramId(),
+      meta: {
+        notes,
+        personal_reminders: reminders,
+        read_announcements: [...readSet],
+        absence_limit: limit,
+        course_meta: courseMeta
+      }
+    })
+  }).then((res) => {
+    if (!res || !res.ok) console.warn('Failed to sync user-meta: HTTP', res && res.status);
+  }).catch((err) => {
+    console.warn('Failed to sync user-meta:', err);
+  }).finally(() => {
+    _persistInFlight = false;
+    if (_persistQueued) {
+      _persistQueued = false;
+      _flushUserMetaToServer();
+    }
+  });
+}
+
 function persist(syncServer = true) {
   const payload = {
     done: [...doneSet],
@@ -191,21 +231,6 @@ function persist(syncServer = true) {
     console.warn('Failed to write localStorage:', err);
   }
   if (syncServer && isLoggedIn) {
-    apiFetch('/api/user-meta', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        tid: getTelegramId(),
-        meta: {
-          notes,
-          personal_reminders: reminders,
-          read_announcements: [...readSet],
-          absence_limit: limit,
-          course_meta: courseMeta
-        }
-      })
-    }).then((res) => {
-      if (!res || !res.ok) console.warn('Failed to sync user-meta: HTTP', res && res.status);
-    }).catch((err) => { console.warn('Failed to sync user-meta:', err); });
+    _flushUserMetaToServer();
   }
 }

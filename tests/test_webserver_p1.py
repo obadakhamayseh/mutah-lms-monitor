@@ -695,7 +695,7 @@ def test_h16_cookies_cleared_and_session_revoked_on_logout_and_unlink(web_client
     assert st_after == 401
 
 
-@pytest.mark.parametrize("bad_interval", [0, 1, 4, -5, 1441, 9999, "abc", 5.5, True, False, None])
+@pytest.mark.parametrize("bad_interval", [0, 1, 2, -5, 1441, 9999, "abc", 5.5, True, False, None])
 def test_h16_check_interval_rejects_out_of_bounds_or_invalid(web_client, bad_interval):
     client, _ = web_client
     init_data = _build_signed_init_data()
@@ -708,7 +708,7 @@ def test_h16_check_interval_rejects_out_of_bounds_or_invalid(web_client, bad_int
     assert json.loads(body)["success"] is False
 
 
-@pytest.mark.parametrize("good_interval", [5, 15, 60, 1440])
+@pytest.mark.parametrize("good_interval", [3, 5, 15, 60, 1440])
 def test_h16_check_interval_accepts_valid_bounds(web_client, good_interval):
     client, _ = web_client
     init_data = _build_signed_init_data()

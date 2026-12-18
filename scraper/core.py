@@ -313,6 +313,11 @@ class LMSScraper:
                     self.last_fetch_ok = False
             raise LMSAuthError("انتهت جلسة LMS؛ يرجى تسجيل الدخول مجدداً من البوت")
 
+        cl_bytes = self._parse_content_length(resp)
+        if cl_bytes is not None and cl_bytes > MAX_HTML_INSPECT_BYTES:
+            _close_response(resp)
+            raise ValueError(f"POST response exceeds inspection limit ({cl_bytes} bytes)")
+
         if self._is_waf_response(resp):
             _close_response(resp)
             logger.warning("University WAF CAPTCHA challenge encountered on POST/AJAX; backing off immediately")

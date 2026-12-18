@@ -27,7 +27,7 @@ from telegram_utils import safe_edit_or_reply_html
 logger = logging.getLogger("bot.handlers.common")
 
 HTML_PARSE_MODE = ParseMode.HTML
-MIN_CHECK_INTERVAL = 5
+MIN_CHECK_INTERVAL = 3
 MAX_CHECK_INTERVAL = 1440
 
 (
@@ -109,7 +109,7 @@ async def _on_telegram_forbidden(chat_id: int) -> None:
 
 
 def validate_check_interval(raw: Any) -> Optional[int]:
-    """Validate check_interval within unified bounds [5, 1440] minutes (H16)."""
+    """Validate check_interval within unified bounds [3, 1440] minutes (H16)."""
     try:
         val = int(str(raw).strip())
     except (TypeError, ValueError):
@@ -120,7 +120,7 @@ def validate_check_interval(raw: Any) -> Optional[int]:
 
 
 def _format_interval(minutes: int) -> str:
-    minutes = int(minutes or 300)
+    minutes = int(minutes or 3)
     if minutes >= 60:
         hours = minutes // 60
         rem_min = minutes % 60

@@ -42,6 +42,6 @@ services:
       - key: LOG_FORMAT
         value: "json"
       - key: ENABLE_STALE_ALERT
-        value: "1"
+        value: "0"
       - key: STALE_MONITOR_SECONDS
         value: "3600"

@@ -13,6 +13,7 @@ from telegram import InlineKeyboardButton, Update
 from telegram.ext import ContextTypes, ConversationHandler
 
 import database as db
+from config import LMS_BASE_URL
 from handlers.common import (
     _back_kb,
     _ensure_user_menu_button,
@@ -124,7 +125,7 @@ def _build_course_sections(
     announcements = announcements or []
     attendance = attendance or []
 
-    url = f"https://mulms.mutah.edu.jo/course/view.php?id={course_id}"
+    url = f"{LMS_BASE_URL.rstrip('/')}/course/view.php?id={course_id}"
     cname = escape_html(course_name)
 
     header = (
@@ -412,7 +413,7 @@ async def _render_stats_view(msg_obj: Any, tid: int, user: dict, edit: bool = Fa
     mon_st = "🟢 نشطة" if user["is_monitoring"] else "🔴 متوقفة"
     uname = escape_html(user.get("full_name") or user["lms_username"])
     std_id = escape_html(user.get("lms_username") or "")
-    iv_txt = _format_interval(user.get("check_interval", 300))
+    iv_txt = _format_interval(user.get("check_interval", 3))
 
     await send_fn(
         msg_obj,
@@ -626,7 +627,7 @@ async def _render_settings(msg_obj: Any, user: dict, edit: bool = False) -> None
     dig = "🔔 مفعل" if user.get("digest_enabled", 1) else "🔕 معطل"
     risk = "🔔 مفعل" if user.get("notify_absence_risk", 1) else "🔕 معطل"
     api = "⚡ مفعل" if user.get("use_moodle_api", 0) else "🔒 معطل"
-    iv = user.get("check_interval", 300)
+    iv = user.get("check_interval", 3)
     iv_txt = _format_interval(iv)
 
     keyboard = [
@@ -652,12 +653,13 @@ async def _render_settings(msg_obj: Any, user: dict, edit: bool = False) -> None
             InlineKeyboardButton(f"⚡ Moodle API الهجين: {api}", callback_data="sett_moodle_api"),
         ],
         [
+            InlineKeyboardButton(f"{'✔ ' if iv == 3 else ''}3 د", callback_data="iv_3"),
             InlineKeyboardButton(f"{'✔ ' if iv == 5 else ''}5 د", callback_data="iv_5"),
             InlineKeyboardButton(f"{'✔ ' if iv == 10 else ''}10 د", callback_data="iv_10"),
             InlineKeyboardButton(f"{'✔ ' if iv == 30 else ''}30 د", callback_data="iv_30"),
-            InlineKeyboardButton(f"{'✔ ' if iv == 60 else ''}1 س", callback_data="iv_60"),
         ],
         [
+            InlineKeyboardButton(f"{'✔ ' if iv == 60 else ''}1 س", callback_data="iv_60"),
             InlineKeyboardButton(f"{'✔ ' if iv == 300 else ''}5 س", callback_data="iv_300"),
             InlineKeyboardButton(f"{'✔ ' if iv == 360 else ''}6 س", callback_data="iv_360"),
             InlineKeyboardButton(f"{'✔ ' if iv == 1440 else ''}24 س", callback_data="iv_1440"),

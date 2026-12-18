@@ -6,9 +6,10 @@ import asyncio
 import json
 import logging
 import re
-from datetime import datetime, timedelta, timezone
+from datetime import datetime
 from typing import Any
 from urllib.parse import urlsplit
+from zoneinfo import ZoneInfo
 
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.ext import ContextTypes, ConversationHandler
@@ -31,7 +32,7 @@ from handlers.common import (
     get_webapp_url,
     resolve_hook,
 )
-from handlers.views import _render_main_menu, _show_main
+from handlers.views import _show_main
 from lms_scraper import LMSScraper
 from telegram_utils import escape_html, html_link, safe_edit_message_text_html
 from webapp_server import create_pairing_code
@@ -283,7 +284,7 @@ async def cancel_conv(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> int:
     q = update.callback_query
     await q.answer("تم الإلغاء")
     ctx.user_data.clear()
-    show_main_fn = resolve_hook("_show_main", _render_main_menu, _DEFAULT_SHOW_MAIN)
+    show_main_fn = resolve_hook("_show_main", _show_main, _DEFAULT_SHOW_MAIN)
     await show_main_fn(q.message, update.effective_user.id, edit=True)
     return ConversationHandler.END
 
@@ -591,7 +592,7 @@ async def _apply_and_verify_cookies(
             await wait_msg.edit_text(fail_text, reply_markup=fail_markup, parse_mode="HTML")
         except Exception:
             await send_fn(reply_target, fail_text, fail_btns)
-        scraper.close()
+        await _run_blocking(scraper.close)
         return ConversationHandler.END
 
     if user:
@@ -615,7 +616,7 @@ async def _apply_and_verify_cookies(
         engine.reset_user_backoff(tid)
         await engine.resume_user(tid, scraper)
     else:
-        scraper.close()
+        await _run_blocking(scraper.close)
 
     full_name = escape_html(scraper.full_name or (user.get("full_name") if user else "") or "الطالب")
     success_btns = _cookie_success_buttons()
@@ -648,7 +649,7 @@ async def cookie_start(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> int:
         "━━━━━━━━━━━━━━━━━━━━━━\n\n"
         "لتجاوز تحقق الـ CAPTCHA وتفعيل المراقبة الدائمة بدون توقف:\n\n"
         "1️⃣ افتح متصفحك وسجّل دخولك في موقع الجامعة:\n"
-        "https://mulms.mutah.edu.jo\n\n"
+        f"{LMS_BASE_URL}\n\n"
         "2️⃣ انسخ قيمة كوكيز <code>MoodleSession</code>:\n"
         "• <b>الكمبيوتر:</b> اضغط F12 ⬅️ Application / Storage ⬅️ Cookies ⬅️ موقع الجامعة ⬅️ انسخ قيمة MoodleSession.\n"
         "• <b>أو عبر إضافة للمتصفح:</b> مثل Cookie-Editor أو EditThisCookie (انسخ الرمز أو صدّر JSON).\n\n"
@@ -668,12 +669,34 @@ async def cookie_start(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> int:
     return STATE_COOKIE
 
 
+async def _delete_sensitive_message(msg: Any) -> bool:
+    """Best-effort deletion of user messages containing sensitive tokens/cookies."""
+    delete_fn = getattr(msg, "delete", None)
+    if not callable(delete_fn):
+        return False
+    try:
+        res = delete_fn()
+        if asyncio.iscoroutine(res):
+            await res
+        return True
+    except Exception as exc:
+        logger.debug("Could not delete sensitive cookie message: %s", exc)
+        return False
+
+
 async def cookie_got_text(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> int:
     """Handle text input containing MoodleSession cookie token or full header."""
     if not _is_owner(update):
         return await _reject_unauthorized(update)
-    raw_text = (update.message.text or "").strip()
-    return await _apply_and_verify_cookies(update, ctx, raw_text)
+    msg = update.message
+    raw_text = (msg.text or "").strip() if msg else ""
+    deleted = False
+    try:
+        deleted = await _delete_sensitive_message(msg)
+        return await _apply_and_verify_cookies(update, ctx, raw_text)
+    finally:
+        if not deleted:
+            await _delete_sensitive_message(msg)
 
 
 async def cmd_cookie(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> int:
@@ -682,8 +705,15 @@ async def cmd_cookie(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> int:
         return await _reject_unauthorized(update)
     args = ctx.args or []
     if args:
+        msg = update.message
         raw_text = " ".join(args).strip()
-        return await _apply_and_verify_cookies(update, ctx, raw_text)
+        deleted = False
+        try:
+            deleted = await _delete_sensitive_message(msg)
+            return await _apply_and_verify_cookies(update, ctx, raw_text)
+        finally:
+            if not deleted:
+                await _delete_sensitive_message(msg)
     return await cookie_start(update, ctx)
 
 
@@ -726,8 +756,7 @@ async def handle_check_session(
 
     if scraper is not None and getattr(scraper, "logged_in", False):
         try:
-            loop = asyncio.get_running_loop()
-            is_alive = await loop.run_in_executor(None, scraper.keep_session_alive)
+            is_alive = await _run_blocking(scraper.keep_session_alive)
             if is_alive:
                 full_name = scraper.full_name or full_name
                 std_id = scraper.username or std_id or scraper.user_id or ""
@@ -750,8 +779,7 @@ async def handle_check_session(
             if session_data and isinstance(session_data, dict):
                 restored = bool(test_scraper.restore_session_state(session_data))
             if restored:
-                loop = asyncio.get_running_loop()
-                is_alive = await loop.run_in_executor(None, test_scraper.keep_session_alive)
+                is_alive = await _run_blocking(test_scraper.keep_session_alive)
                 if is_alive:
                     full_name = test_scraper.full_name or full_name
                     std_id = test_scraper.username or std_id or test_scraper.user_id or ""
@@ -760,20 +788,20 @@ async def handle_check_session(
                     if engine and hasattr(engine, "resume_user"):
                         await engine.resume_user(tid, test_scraper)
                     else:
-                        test_scraper.close()
+                        await _run_blocking(test_scraper.close)
                 else:
                     waf_blocked = bool(getattr(test_scraper, "waf_blocked", False))
                     if not waf_blocked and getattr(test_scraper, "session_expired", None) is False:
                         transient_error = getattr(test_scraper, "error_message", None) or transient_error
-                    test_scraper.close()
+                    await _run_blocking(test_scraper.close)
             else:
-                test_scraper.close()
+                await _run_blocking(test_scraper.close)
         except Exception as exc:
             is_alive = False
             transient_error = str(exc)
-            test_scraper.close()
+            await _run_blocking(test_scraper.close)
 
-    amman_tz = timezone(timedelta(hours=3))
+    amman_tz = ZoneInfo("Asia/Amman")
     now_str = datetime.now(amman_tz).strftime("%I:%M %p - %Y/%m/%d")
 
     if is_alive:

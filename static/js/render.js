@@ -1,5 +1,88 @@
 /* Page, card, and modal renderers (strictly event-delegated via data-*, zero inline on*= attributes) */
 
+const THEME_STORAGE_KEY = 'mutahTheme';
+
+const _UI_ICON_PATHS = {
+  home: '<path d="m3 10 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/>',
+  week: '<rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/>',
+  courses: '<path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20"/>',
+  tasks: '<path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/>',
+  grades: '<path d="M12 20V10"/><path d="M18 20V4"/><path d="M6 20v-4"/>',
+  attendance: '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><polyline points="16 11 18 13 22 9"/>',
+  announcements: '<path d="m3 11 18-5v12L3 13v-2z"/><path d="M11.6 16.8a3 3 0 1 1-5.8-1.6"/>',
+  files: '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/>',
+  notifications: '<path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/>',
+  settings: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>',
+  help: '<circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/>',
+  more: '<line x1="4" y1="6" x2="20" y2="6"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="18" x2="20" y2="18"/>',
+  moon: '<path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>',
+  sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/>'
+};
+
+function uiIcon(name) {
+  const path = _UI_ICON_PATHS[name] || _UI_ICON_PATHS.files;
+  return `<svg class="ui-ico" viewBox="0 0 24 24" aria-hidden="true">${path}</svg>`;
+}
+
+function getCurrentTheme() {
+  if (document.documentElement && typeof document.documentElement.getAttribute === 'function') {
+    const attr = document.documentElement.getAttribute('data-theme');
+    if (attr === 'dark' || attr === 'light') return attr;
+  }
+  return 'light';
+}
+
+function applyTheme(theme) {
+  const mode = theme === 'dark' ? 'dark' : 'light';
+  if (document.documentElement && typeof document.documentElement.setAttribute === 'function') {
+    document.documentElement.setAttribute('data-theme', mode);
+  }
+  const btn = document.getElementById('btnThemeToggle');
+  if (btn) {
+    btn.innerHTML = uiIcon(mode === 'dark' ? 'sun' : 'moon');
+    btn.title = mode === 'dark' ? 'التبديل للوضع النهاري' : 'التبديل للوضع الليلي';
+  }
+  if (typeof document.querySelector === 'function') {
+    const meta = document.querySelector('meta[name="theme-color"]');
+    if (meta && typeof meta.setAttribute === 'function') {
+      meta.setAttribute('content', mode === 'dark' ? '#0b1120' : '#1d4ed8');
+    }
+  }
+  const tg = typeof getTg === 'function' ? getTg() : null;
+  if (tg) {
+    try {
+      if (typeof tg.setHeaderColor === 'function') tg.setHeaderColor(mode === 'dark' ? '#111827' : '#ffffff');
+      if (typeof tg.setBackgroundColor === 'function') tg.setBackgroundColor(mode === 'dark' ? '#0b1120' : '#f1f5f9');
+    } catch (_) {}
+  }
+}
+
+function initTheme() {
+  let saved = null;
+  try {
+    saved = localStorage.getItem(THEME_STORAGE_KEY);
+  } catch (_) {}
+  if (saved === 'dark' || saved === 'light') {
+    applyTheme(saved);
+    return;
+  }
+  const tg = typeof getTg === 'function' ? getTg() : null;
+  if (tg && (tg.colorScheme === 'dark' || tg.colorScheme === 'light')) {
+    applyTheme(tg.colorScheme);
+    return;
+  }
+  const prefersDark = Boolean(window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
+  applyTheme(prefersDark ? 'dark' : 'light');
+}
+
+function toggleTheme() {
+  const next = getCurrentTheme() === 'dark' ? 'light' : 'dark';
+  try {
+    localStorage.setItem(THEME_STORAGE_KEY, next);
+  } catch (_) {}
+  applyTheme(next);
+}
+
 function showPairing(msg) {
   const pv = document.getElementById('pairView');
   if (pv) {
@@ -37,28 +120,30 @@ function updateTopBar() {
   const avEl = document.getElementById('userAvatar');
 
   if (!isLoggedIn) {
-    stEl.textContent = 'غير مربوط';
-    whEl.textContent = 'سجل دخولك';
-    boxEl.classList.add('paused');
-    avEl.textContent = '؟';
+    if (stEl) stEl.textContent = 'غير مربوط';
+    if (whEl) whEl.textContent = 'سجل دخولك';
+    if (boxEl) boxEl.classList.add('paused');
+    if (avEl) avEl.textContent = '؟';
     return;
   }
 
   if (userProfile.is_monitoring) {
-    stEl.textContent = 'مزامنة نشطة';
-    boxEl.classList.remove('paused');
+    if (stEl) stEl.textContent = 'مزامنة نشطة';
+    if (boxEl) boxEl.classList.remove('paused');
   } else {
-    stEl.textContent = 'مراقبة متوقفة';
-    boxEl.classList.add('paused');
+    if (stEl) stEl.textContent = 'مراقبة متوقفة';
+    if (boxEl) boxEl.classList.add('paused');
   }
   const rel = formatRelativeTime(userProfile.last_check);
   const full = formatFriendlyDateTime(userProfile.last_check, false);
-  whEl.textContent = rel;
-  whEl.title = 'آخر فحص: ' + full;
+  if (whEl) {
+    whEl.textContent = rel;
+    whEl.title = 'آخر فحص: ' + full;
+  }
   if (boxEl) boxEl.title = 'آخر فحص: ' + full;
 
   const cleanName = String(userProfile.full_name || 'طالب').trim();
-  avEl.textContent = cleanName ? cleanName.charAt(0) : 'ط';
+  if (avEl) avEl.textContent = cleanName ? cleanName.charAt(0) : 'ط';
 }
 
 function header(title, sub) {
@@ -140,7 +225,7 @@ function announceCard(a) {
 function fileCard(f) {
   return `<article class="file-row">
     <div>
-      <strong class="item-title">▧ ${escapeHTML(f.name)}</strong>
+      <strong class="item-title" style="display:flex;align-items:center;gap:7px">${uiIcon('files')}<span>${escapeHTML(f.name)}</span></strong>
       <div class="item-meta">${escapeHTML(f.course)} · ${escapeHTML(f.kind)} · رُصد: ${escapeHTML(f.date)}</div>
     </div>
     <button class="btn" data-action="open-link" data-url="${escapeHTML(f.url)}">فتح / تنزيل ↗</button>
@@ -150,7 +235,7 @@ function fileCard(f) {
 function render() {
   document.getElementById('sideNav').innerHTML = navItems.map(n => `
     <button class="${active === n[0] ? 'active' : ''}" data-action="go" data-page="${escapeHTML(n[0])}">
-      <span class="ico">${n[1]}</span>${n[2]}
+      <span class="ico">${uiIcon(n[0])}</span>${n[2]}
       ${n[0] === 'notifications' && unreadCount() > 0 ? `<span class="count">${unreadCount()}</span>` : ''}
       ${n[0] === 'tasks' && tasks.filter(t => !isTaskDone(t)).length > 0 ? `<span class="count">${tasks.filter(t => !isTaskDone(t)).length}</span>` : ''}
     </button>
@@ -159,15 +244,15 @@ function render() {
   const mobilePrimary = [navItems[0], navItems[2], navItems[3], navItems[4], navItems[8]];
   document.getElementById('bottomNav').innerHTML = mobilePrimary.map(n => `
     <button class="${active === n[0] ? 'active' : ''}" data-action="go" data-page="${escapeHTML(n[0])}">
-      <span>${n[1]}</span>${n[2]}
+      <span>${uiIcon(n[0])}</span>${n[2]}
     </button>
   `).join('') + `
     <button class="${!mobilePrimary.some(m => m[0] === active) ? 'active' : ''}" data-action="open-more-menu">
-      <span>☰</span>المزيد
+      <span>${uiIcon('more')}</span>المزيد
     </button>
   `;
 
-  document.getElementById('bellCount').textContent = unreadCount() ? ` ${unreadCount()}` : '';
+  document.getElementById('bellCount').textContent = unreadCount() ? String(unreadCount()) : '';
   const semEl = document.getElementById('semesterLabel');
   if (semEl) semEl.textContent = getCurrentSemesterLabel();
 
@@ -208,8 +293,8 @@ function openMoreMenuModal() {
     <p class="item-meta">انتقل لأي قسم من أقسام المتابعة الأكاديمية:</p>
     <div class="help-grid" style="margin-top:12px">
       ${navItems.map(n => `
-        <button class="btn ${active === n[0] ? 'btn-primary' : ''}" style="display:flex;align-items:center;gap:8px;justify-content:flex-start;padding:11px" data-action="close-and-go" data-page="${escapeHTML(n[0])}">
-          <span style="font-size:16px">${n[1]}</span>
+        <button class="btn ${active === n[0] ? 'btn-primary' : ''}" style="display:flex;align-items:center;gap:10px;justify-content:flex-start;padding:12px" data-action="close-and-go" data-page="${escapeHTML(n[0])}">
+          <span>${uiIcon(n[0])}</span>
           <span>${n[2]}</span>
         </button>
       `).join('')}
@@ -289,22 +374,22 @@ function homePage() {
     </div>
     <div class="stats">
       <article class="stat" data-action="go" data-page="courses">
-        <div class="stat-top">مقرراتي <span class="stat-icon">▤</span></div>
+        <div class="stat-top">مقرراتي <span class="stat-icon">${uiIcon('courses')}</span></div>
         <strong>${courses.length}</strong>
         <small>${courses.filter(c => c.is_monitored).length} قيد المتابعة</small>
       </article>
       <article class="stat" data-action="go" data-page="tasks">
-        <div class="stat-top">مهام مفتوحة <span class="stat-icon">☷</span></div>
+        <div class="stat-top">مهام مفتوحة <span class="stat-icon">${uiIcon('tasks')}</span></div>
         <strong>${remaining.length}</strong>
         <small>من أصل ${tasks.length} مهام</small>
       </article>
       <article class="stat" data-action="go" data-page="attendance">
-        <div class="stat-top">الحضور <span class="stat-icon">✓</span></div>
+        <div class="stat-top">الحضور <span class="stat-icon">${uiIcon('attendance')}</span></div>
         <strong>${attAvgText}</strong>
         <small>${attCourses.length ? `عبر ${attCourses.length} مقررات مسجلة` : 'لا يوجد سجل حضور بعد'}</small>
       </article>
       <article class="stat" data-action="go" data-page="announcements">
-        <div class="stat-top">جديد الإعلانات <span class="stat-icon">♧</span></div>
+        <div class="stat-top">جديد الإعلانات <span class="stat-icon">${uiIcon('announcements')}</span></div>
         <strong>${unreadCount()}</strong>
         <small>${files.length} ملفات دراسية مرصودة</small>
       </article>
@@ -343,7 +428,7 @@ function homePage() {
 function weekCourseEvents(dayName) {
   return courses
     .filter(c => c.time && c.time.includes(dayName))
-    .map(c => `<div class="event" data-action="open-course" data-id="${escapeHTML(c.id)}" style="cursor:pointer">${escapeHTML(c.name)}<small>${escapeHTML(c.time.split('·').slice(-1)[0] || 'محاضرة')}</small></div>`)
+    .map(c => `<button type="button" class="event" data-action="open-course" data-id="${escapeHTML(c.id)}" style="cursor:pointer;width:100%;text-align:right;border:0">${escapeHTML(c.name)}<small>${escapeHTML(c.time.split('·').slice(-1)[0] || 'محاضرة')}</small></button>`)
     .join('');
 }
 
@@ -495,6 +580,12 @@ function openEditCourseMetaModal(cid) {
         <label>أيام ووقت المحاضرة (يظهر في المخطط الأسبوعي)</label>
         <input id="metaTime" class="field" style="width:100%" placeholder="مثال: الأحد والثلاثاء · ١٠:٠٠" value="${escapeHTML(c.time)}">
       </div>
+      <div>
+        <label>الساعات المعتمدة (لحساب حد الحرمان بالغياب)</label>
+        <select id="metaCredits" class="field" style="width:100%">
+          ${[1, 2, 3, 4, 5, 6].map(h => `<option value="${h}" ${Number(c.credit_hours || 3) === h ? 'selected' : ''}>${h} ${h === 1 ? 'ساعة' : h === 2 ? 'ساعتان' : 'ساعات'}</option>`).join('')}
+        </select>
+      </div>
       <div class="actions">
         <button class="btn btn-primary" data-action="save-course-meta" data-id="${escapeHTML(c.id)}">حفظ التعديلات</button>
         <button class="btn" data-action="close-modal">إلغاء</button>
@@ -525,22 +616,22 @@ function courseDetailPage() {
     </div>
     <div class="stats">
       <article class="stat" data-action="go" data-page="attendance">
-        <div class="stat-top">الحضور <span class="stat-icon">✓</span></div>
+        <div class="stat-top">الحضور <span class="stat-icon">${uiIcon('attendance')}</span></div>
         <strong>${c.total ? rate + '٪' : '—'}</strong>
         <small>${c.attendance} حضور · ${c.absent} غياب</small>
       </article>
       <article class="stat" data-action="go" data-page="grades">
-        <div class="stat-top">العلامات المرصودة <span class="stat-icon">▥</span></div>
+        <div class="stat-top">العلامات المرصودة <span class="stat-icon">${uiIcon('grades')}</span></div>
         <strong>${c.grade !== null ? c.grade + '٪' : gs.filter(g => g.grade_val).length}</strong>
         <small>${gs.length} بند تقييم مسجل</small>
       </article>
       <article class="stat" data-action="go" data-page="tasks">
-        <div class="stat-top">المهام <span class="stat-icon">☷</span></div>
+        <div class="stat-top">المهام <span class="stat-icon">${uiIcon('tasks')}</span></div>
         <strong>${ts.length}</strong>
         <small>${ts.filter(isTaskDone).length} مكتمل · ${ts.filter(t => !isTaskDone(t)).length} قيد الحل</small>
       </article>
       <article class="stat" data-action="go" data-page="files">
-        <div class="stat-top">الملفات والإعلانات <span class="stat-icon">▧</span></div>
+        <div class="stat-top">الملفات والإعلانات <span class="stat-icon">${uiIcon('files')}</span></div>
         <strong>${fs.length}</strong>
         <small>${as.length} إعلانات منشورة</small>
       </article>
@@ -944,7 +1035,7 @@ function filesPage() {
   const c = fileFilterState.course;
   const q = fileFilterState.q.toLowerCase();
   const list = files.filter(f =>
-    (c === 'all' || f.course === c) &&
+    (c === 'all' || String(f.course_id) === String(c) || f.course === c) &&
     (f.name.toLowerCase().includes(q) || f.course.toLowerCase().includes(q) || f.kind.toLowerCase().includes(q))
   );
 
@@ -953,7 +1044,7 @@ function filesPage() {
     <div class="toolbar">
       <select class="field" id="fileCourse" data-change="filter-files">
         <option value="all">كل المقررات (${files.length} ملف)</option>
-        ${courses.map(co => `<option value="${escapeHTML(co.name)}" ${c === co.name ? 'selected' : ''}>${escapeHTML(co.name)}</option>`).join('')}
+        ${courses.map(co => `<option value="${escapeHTML(co.id)}" ${String(c) === String(co.id) ? 'selected' : ''}>${escapeHTML(co.name)}</option>`).join('')}
       </select>
       <input class="field search" id="fileSearch" value="${escapeHTML(fileFilterState.q)}" placeholder="ابحث عن ملف أو محاضرة..." data-input="filter-files">
     </div>
@@ -970,7 +1061,7 @@ function filterFiles() {
   const c = fileFilterState.course;
   const q = fileFilterState.q.toLowerCase();
   const list = files.filter(f =>
-    (c === 'all' || f.course === c) &&
+    (c === 'all' || String(f.course_id) === String(c) || f.course === c) &&
     (f.name.toLowerCase().includes(q) || f.course.toLowerCase().includes(q) || f.kind.toLowerCase().includes(q))
   );
   const el = document.getElementById('fileList');
@@ -1150,6 +1241,7 @@ function settingsPage() {
   ];
 
   const intervals = [
+    [3, 'كل ٣ دقائق'],
     [5, 'كل ٥ دقائق'],
     [10, 'كل ١٠ دقائق'],
     [15, 'كل ١٥ دقيقة'],
@@ -1334,7 +1426,7 @@ function helpPage() {
       </article>
       <article class="help-card">
         <strong>كيف يعمل الفحص الفوري (↻)؟</strong>
-        <p>عند الضغط على زر المزامنة في الأعلى، يتصل الخادم ببوابة جامعة مؤتة ويفحص كافة مقرراتك بالتوازي خلال ثوانٍ معدودة.</p>
+        <p>عند الضغط على زر المزامنة في الأعلى، يتصل الخادم ببوابة جامعة مؤتة ويفحص كافة مقرراتك بشكل متسلسل وآمن لتجنب حجب جدار الحماية (WAF).</p>
       </article>
     </div>
     <div class="section-head">

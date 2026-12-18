@@ -84,7 +84,7 @@ def test_config_feature_flags_defaults_and_env_overrides(monkeypatch: pytest.Mon
         assert config.VAPID_SUBJECT == "mailto:admin@example.com"
         assert config.ENABLE_WEB_PUSH is False
         assert config.LOG_FORMAT == "json"
-        assert config.ENABLE_STALE_ALERT is True
+        assert config.ENABLE_STALE_ALERT is False
         assert config.STALE_MONITOR_SECONDS == 3600
 
         monkeypatch.setenv("ENABLE_MOODLE_API", "1")
@@ -98,7 +98,7 @@ def test_config_feature_flags_defaults_and_env_overrides(monkeypatch: pytest.Mon
         monkeypatch.setenv("VAPID_SUBJECT", "mailto:owner@mutah.edu.jo")
         monkeypatch.setenv("ENABLE_WEB_PUSH", "true")
         monkeypatch.setenv("LOG_FORMAT", "TEXT")
-        monkeypatch.setenv("ENABLE_STALE_ALERT", "off")
+        monkeypatch.setenv("ENABLE_STALE_ALERT", "on")
         monkeypatch.setenv("STALE_MONITOR_SECONDS", "1800")
 
         importlib.reload(config)
@@ -113,7 +113,7 @@ def test_config_feature_flags_defaults_and_env_overrides(monkeypatch: pytest.Mon
         assert config.VAPID_SUBJECT == "mailto:owner@mutah.edu.jo"
         assert config.ENABLE_WEB_PUSH is True
         assert config.LOG_FORMAT == "text"
-        assert config.ENABLE_STALE_ALERT is False
+        assert config.ENABLE_STALE_ALERT is True
         assert config.STALE_MONITOR_SECONDS == 1800
     finally:
         for key in feature_env_keys:

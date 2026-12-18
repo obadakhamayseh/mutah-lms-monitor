@@ -50,7 +50,7 @@ CSRF_HEADER_NAME = "X-CSRF-Token"
 SESSION_COOKIE_MAX_AGE = 30 * 86400  # 30 days (matches DB app_sessions TTL)
 
 # Validation & hardening constants (H4, H16, F2, M-VALID)
-CHECK_INTERVAL_MIN = 5
+CHECK_INTERVAL_MIN = 3
 CHECK_INTERVAL_MAX = 1440
 COURSE_ID_MIN = 1
 COURSE_ID_MAX = 999_999_999
@@ -88,6 +88,23 @@ ALLOWED_CORS_HEADERS = "Content-Type, Authorization, X-Telegram-Init-Data, X-CSR
 # References to engines passed from bot.py
 _ENGINE = None
 _REMINDER_ENGINE = None
+_WEB_SCRAPE_LOCKS: dict[tuple[int, int], asyncio.Lock] = {}
+
+
+def _get_user_scrape_lock(tid: int) -> asyncio.Lock:
+    """Return a per-user asyncio.Lock shared with MonitorEngine when running on the same loop."""
+    loop = asyncio.get_running_loop()
+    eng = _ENGINE
+    if eng is not None and getattr(eng, "_loop", None) is loop and hasattr(eng, "_user_locks"):
+        return eng._user_locks.setdefault(int(tid), asyncio.Lock())
+    key = (id(loop), int(tid))
+    lock = _WEB_SCRAPE_LOCKS.get(key)
+    if lock is None:
+        if len(_WEB_SCRAPE_LOCKS) > 64:
+            _WEB_SCRAPE_LOCKS.clear()
+        lock = asyncio.Lock()
+        _WEB_SCRAPE_LOCKS[key] = lock
+    return lock
 
 # Managed Uvicorn server state for shared asyncio event loop
 _UVICORN_SERVER: uvicorn.Server | None = None
@@ -1291,7 +1308,7 @@ def _build_user_data_payload(tid: int) -> dict[str, Any]:
         "lms_username": user["lms_username"],
         "full_name": user.get("full_name") or user["lms_username"],
         "is_monitoring": bool(user.get("is_monitoring", 0)),
-        "check_interval": user.get("check_interval", 300),
+        "check_interval": user.get("check_interval", 3),
         "notify_assign": bool(user.get("notify_assign", 1)),
         "notify_quiz": bool(user.get("notify_quiz", 1)),
         "notify_resource": bool(user.get("notify_resource", 1)),
@@ -1316,12 +1333,16 @@ def _build_user_data_payload(tid: int) -> dict[str, Any]:
     # H15: Fetch all seen_content in ONE query (eliminates per-course N+1)
     all_seen_by_course = db.get_all_seen_content(tid) or {}
 
-    # Fetch reminders submission state once
-    with db.DBContext() as ctx:
-        rem_rows = ctx.fetchall(
-            "SELECT content_id, is_submitted FROM reminders WHERE telegram_id=?",
-            (tid,),
-        )
+    # Fetch reminders submission state once via database helper
+    get_rem_fn = getattr(db, "get_user_reminders", None)
+    if callable(get_rem_fn):
+        rem_rows = get_rem_fn(tid) or []
+    else:
+        with db.DBContext() as ctx:
+            rem_rows = ctx.fetchall(
+                "SELECT content_id, is_submitted FROM reminders WHERE telegram_id=?",
+                (tid,),
+            )
 
     sub_map: dict[str, bool] = {}
 
@@ -1707,7 +1728,7 @@ def _do_add_course(tid: int, cid: int) -> tuple[int, dict[str, Any]]:
             cname, content = scraper.get_course_info(cid)
         if not cname:
             return 404, {"success": False, "error": f"لم يتم العثور على مادة بالرقم {cid}"}
-        curl = f"https://mulms.mutah.edu.jo/course/view.php?id={cid}"
+        curl = f"{config.LMS_BASE_URL.rstrip('/')}/course/view.php?id={cid}"
         db.add_course(tid, cid, cname, curl)
         _persist_course_content(tid, cid, content, course_name=cname)
         _persist_webapp_session(tid, scraper)
@@ -2338,7 +2359,8 @@ def create_app() -> FastAPI:
         _body: EmptyActionRequest,
         auth: CsrfAuthDep,
     ) -> Response:
-        status_code, payload = await asyncio.to_thread(_do_sync_courses, auth.tid)
+        async with _get_user_scrape_lock(auth.tid):
+            status_code, payload = await asyncio.to_thread(_do_sync_courses, auth.tid)
         return _json_response(payload, status_code=status_code)
 
     @application.post("/api/delete-course", tags=["courses"])
@@ -2364,7 +2386,8 @@ def create_app() -> FastAPI:
         body: AddCourseRequest,
         auth: CsrfAuthDep,
     ) -> Response:
-        status_code, payload = await asyncio.to_thread(_do_add_course, auth.tid, int(body.course_id))
+        async with _get_user_scrape_lock(auth.tid):
+            status_code, payload = await asyncio.to_thread(_do_add_course, auth.tid, int(body.course_id))
         return _json_response(payload, status_code=status_code)
 
     @application.post("/api/force-check", tags=["monitoring"])
@@ -2372,7 +2395,8 @@ def create_app() -> FastAPI:
         _body: EmptyActionRequest,
         auth: CsrfAuthDep,
     ) -> Response:
-        status_code, payload = await asyncio.to_thread(_do_force_check, auth.tid)
+        async with _get_user_scrape_lock(auth.tid):
+            status_code, payload = await asyncio.to_thread(_do_force_check, auth.tid)
         return _json_response(payload, status_code=status_code)
 
     return application
@@ -2477,5 +2501,5 @@ def start_webapp_server(port: int | None = None, host: str = "0.0.0.0") -> None:
 
 def run_web_server() -> None:
     """Backward-compatible standalone entrypoint reading PORT env var."""
-    port = int(os.environ.get("PORT", "10000"))
+    port = int(os.environ.get("PORT", "8080"))
     start_webapp_server(port=port)

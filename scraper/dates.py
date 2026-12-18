@@ -12,6 +12,13 @@ from bs4 import BeautifulSoup
 logger = logging.getLogger(__name__)
 JORDAN_TZ = ZoneInfo("Asia/Amman")
 
+_EN_WEEKDAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
+_EN_MONTHS = (
+    "",
+    "January", "February", "March", "April", "May", "June",
+    "July", "August", "September", "October", "November", "December",
+)
+
 _MONTH_NAMES_RE = (
     r"January|February|March|April|May|June|July|August|September|October|November|December|"
     r"Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sep|Oct|Nov|Dec|"
@@ -46,8 +53,12 @@ def normalize_due_date_year(due_str: str) -> str:
             ts = int(s)
             if ts > 1_000_000_000:
                 dt = datetime.fromtimestamp(ts, tz=JORDAN_TZ)
-                hour12 = dt.strftime("%I").lstrip("0") or "12"
-                return f"{dt.strftime('%A')}, {dt.day} {dt.strftime('%B %Y')}, {hour12}:{dt.strftime('%M %p')}"
+                hour12 = dt.hour % 12 or 12
+                ampm = "AM" if dt.hour < 12 else "PM"
+                return (
+                    f"{_EN_WEEKDAYS[dt.weekday()]}, {dt.day} {_EN_MONTHS[dt.month]} {dt.year}, "
+                    f"{hour12}:{dt.minute:02d} {ampm}"
+                )
         except Exception:
             pass
     # Already has a 4-digit year
@@ -59,7 +70,7 @@ def normalize_due_date_year(due_str: str) -> str:
         now = _now_amman()
         year = now.year
         month_low = m.group(1).lower()
-        if now.month >= 10 and any(k in month_low for k in ("jan", "feb", "يناير", "فبراير", "كانون الثاني", "شباط")):
+        if now.month >= 10 and any(k in month_low for k in ("jan", "feb", "يناير", "فبراير", "كانون الثاني", "كانون ثاني", "شباط")):
             year += 1
         elif now.month <= 2 and any(
             k in month_low for k in ("nov", "dec", "نوفمبر", "ديسمبر", "تشرين الثاني", "كانون الأول", "كانون الاول")

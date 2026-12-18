@@ -139,6 +139,7 @@ class ObservabilityState:
         self._started_at: float = float(started_at if started_at is not None else time.time())
         self._monitor_running: bool = False
         self._last_successful_check_at: Optional[float] = None
+        self._last_heartbeat_at: Optional[float] = None
         self._waf_blocked: bool = False
         self._waf_until: float = 0.0
         self._total_checks: int = 0
@@ -155,6 +156,7 @@ class ObservabilityState:
             self._started_at = float(started_at if started_at is not None else time.time())
             self._monitor_running = False
             self._last_successful_check_at = None
+            self._last_heartbeat_at = None
             self._waf_blocked = False
             self._waf_until = 0.0
             self._total_checks = 0
@@ -163,6 +165,13 @@ class ObservabilityState:
             self._api_requests_total = 0
             self._scrape_requests_total = 0
             self._requests_saved_total = 0
+            self._stale_alerted = False
+
+    def record_heartbeat(self, *, now_ts: Optional[float] = None) -> None:
+        """Record a healthy scheduler tick/keepalive without inflating check counters."""
+        now = float(now_ts if now_ts is not None else time.time())
+        with self._lock:
+            self._last_heartbeat_at = now
             self._stale_alerted = False
 
     def record_check_success(
@@ -174,6 +183,7 @@ class ObservabilityState:
         now = float(now_ts if now_ts is not None else time.time())
         with self._lock:
             self._last_successful_check_at = now
+            self._last_heartbeat_at = now
             self._total_checks += 1
             self._stale_alerted = False
             if self._waf_blocked and self._waf_until <= now:
@@ -214,7 +224,23 @@ class ObservabilityState:
             if self._last_successful_check_at is not None
             else self._started_at
         )
+        if self._last_heartbeat_at is not None and self._last_heartbeat_at > reference:
+            reference = self._last_heartbeat_at
         return (now - reference) >= threshold
+
+    def claim_stale_alert(
+        self,
+        threshold_seconds: int = 3600,
+        *,
+        now_ts: Optional[float] = None,
+    ) -> bool:
+        """Atomically check staleness and mark alerted to prevent check-then-act races."""
+        now = float(now_ts if now_ts is not None else time.time())
+        with self._lock:
+            if self._is_stale_unlocked(threshold_seconds, now) and not self._stale_alerted:
+                self._stale_alerted = True
+                return True
+            return False
 
     def is_stale(
         self,
